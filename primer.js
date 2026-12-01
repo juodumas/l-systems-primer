@@ -1330,7 +1330,7 @@ const LESSONS = [
           'THIS LESSON HAS AXIOM ~F~ AND NO RULES, SO THE RESULT IS ~F~.\n' +
           '\n' +
           'A PEN READS THE RESULT, ONE SYMBOL AT A TIME.\n' +
-          '~F~ MEANS: STEP FORWARD AND DRAW ONE STRAIGHT LINE.\n',
+          '~F~ MEANS: STEP FORWARD AND DRAW ONE STRAIGHT LINE.',
     task: 'PRESS EXECUTE AND WATCH THE ~RESULT~.',
     check: () => true
   },
@@ -1339,9 +1339,10 @@ const LESSONS = [
     preset: PRESETS.square,
     focus: 'p1',
     body: 'A TURN CHANGES THE PEN HEADING WITHOUT DRAWING.\n' +
-          '~+~ TURNS LEFT BY ANGLE; ~-~ TURNS RIGHT.\n' +
-          'THE AXIOM ~F+F+F+F~ AT 90 DEGREES CLOSES A SQUARE.\n' +
-          'RUN IT ONCE AT 90, THEN LOWER ANGLE TO 60 TO OPEN IT INTO AN ARC.',
+          '~+~ TURNS LEFT BY ~ANGLE~; ~-~ TURNS RIGHT.\n' +
+          '\n' +
+          'FOUR TURNS OF 90 SUM TO 360, SO ~F+F+F+F~ CLOSES A SQUARE.\n' +
+          'AT 60 THE FOUR TURNS SUM TO 240 AND THE PATH STAYS OPEN.',
     task: 'SET ANGLE TO 60, THEN EXECUTE',
     check: p => p.angle === 60
   },
@@ -1349,11 +1350,11 @@ const LESSONS = [
     title: 'REWRITING',
     preset: { ...PRESETS.koch, iter: 1 },
     focus: 'p1',
-    body: 'A RULE REPLACES ONE SYMBOL WITH A STRING.\n' +
+    body: 'A RULE REPLACES ONE SYMBOL WITH A STRING OF SYMBOLS.\n' +
           'EACH ITERATION REWRITES EVERY SYMBOL ONCE, ALL AT THE SAME TIME.\n' +
-          '~TRACE~ SHOWS EACH STEP FROM THE AXIOM ~S0~ THROUGH ~S1~, ~S2~, ~S3~.\n' +
-          '~F -> F+F--F+F~ REPLACES EACH STRAIGHT EDGE WITH A SPIKED EDGE.\n' +
-          'RAISING ITER REPEATS THAT DETAIL AT SMALLER SCALES.',
+          '\n' +
+          'RULE ~F=F+F--F+F~ SWAPS EACH STRAIGHT EDGE FOR A SPIKED EDGE.\n' +
+          '~TRACE~ LISTS EACH GENERATION FROM ~S0~; RAISE ~ITER~ FOR FINER DETAIL.',
     task: 'RAISE ITER TO 3+, THEN EXECUTE',
     check: p => p.iter >= 3
   },
@@ -1361,11 +1362,11 @@ const LESSONS = [
     title: 'BRANCHES',
     preset: { ...PRESETS.branch, rules: { F: 'F[+F]F' } },
     focus: 'p1',
-    body: 'A BRANCH SAVES THE PEN POSITION AND HEADING FOR LATER.\n' +
-          '~[~ SAVES THE PEN AND STARTS A SIDE STEM.\n' +
-          '~]~ RESTORES THE SAVED PEN SO THE MAIN STEM CONTINUES.\n' +
-          '~F[+F]F~ ONLY BRANCHES LEFT; ADD ~[-F]~ TO ADD A RIGHT BRANCH.\n' +
-          'NOTHING INSIDE BRACKETS CAN DISTURB WHAT COMES AFTER.',
+    body: '~[~ SAVES THE PEN POSITION AND HEADING TO START A SIDE BRANCH.\n' +
+          '~]~ RESTORES THAT SAVED PEN, SO NOTHING INSIDE DISTURBS WHAT FOLLOWS.\n' +
+          '\n' +
+          'RULE ~F=F[+F]F~ BRANCHES ONLY LEFT.\n' +
+          'ADD ~[-F]~ TO RULE ~F~ ON ~GRAMMAR~ TO ADD A RIGHT BRANCH.',
     task: 'ADD [-F] TO RULE F, THEN EXECUTE',
     check: p => (p.rules.F || '').includes('[-F]')
   },
@@ -1373,23 +1374,23 @@ const LESSONS = [
     title: 'VARIABLES',
     preset: { ...PRESETS.tree, rules: { X: PRESETS.tree.rules.X } },
     focus: 'p1',
-    body: 'A VARIABLE IS A SYMBOL THAT THE PEN IGNORES.\n' +
-          '~X~ DRAWS NOTHING; IT EXISTS ONLY TO BE REWRITTEN AS A BUD.\n' +
-          '~F~ DRAWS WOOD; ~X~ GROWS NEW TIPS.\n' +
-          'THE TREE GROWS BUDS, BUT ITS STEMS STAY ONE STEP LONG.\n' +
-          'CLICK ~?=~ ON ~GRAMMAR~ TO ADD ~F=FF~ SO EVERY STEM DOUBLES EACH ITERATION.',
-    task: 'ADD RULE F=FF VIA ?=, THEN EXECUTE',
+    body: 'A VARIABLE IS A SYMBOL THE PEN IGNORES; IT IS ONLY REWRITTEN.\n' +
+          'HERE ~X~ IS A GROWING BUD WHILE ~F~ DRAWS EACH STEM.\n' +
+          '\n' +
+          'THE TREE GROWS BUDS, BUT EVERY STEM STAYS ONE STEP LONG.\n' +
+          'CLICK ~?= NEW~ ON ~GRAMMAR~ TO ADD ~F=FF~ SO STEMS DOUBLE EACH ITERATION.',
+    task: 'ADD F=FF VIA ?= NEW, THEN EXECUTE',
     check: p => p.rules.F === 'FF'
   },
   {
     title: 'SCULPTING',
     preset: { ...PRESETS.fern, taper: 1 },
     focus: 'p1',
-    body: 'TAPER SHORTENS THE PEN STEP AT EVERY BRACKET LEVEL.\n' +
+    body: '~TAPER~ SHORTENS THE PEN STEP AT EACH BRACKET LEVEL.\n' +
           'IT CHANGES HOW THE STRING IS DRAWN, NOT THE STRING ITSELF.\n' +
-          '~1.00~ KEEPS ALL BRANCHES EQUAL; ~0.80~ TAPERS EACH LEVEL BY A FIFTH.\n' +
-          'SAME STRING, DIFFERENT PLANT.\n' +
-          '~LIVE~ ON ~GRAMMAR~ PREVIEWS EVERY EDIT IMMEDIATELY; ~EXECUTE~ COMPLETES THE RUN.',
+          '\n' +
+          'AT 1.00 BRANCHES STAY EQUAL; AT 0.80 EACH LEVEL SHRINKS BY A FIFTH.\n' +
+          '~LIVE~ ON ~GRAMMAR~ PREVIEWS EDITS; ~EXECUTE~ COMPLETES THE RUN.',
     task: 'TURN ON LIVE, SET TAPER <= 0.85, EXECUTE',
     check: p => p.taper <= .85
   }
@@ -1407,7 +1408,7 @@ function currentHint() {
     return 'EXERCISE DONE' + (run.done && run.str && p3MaxScroll() > 0 ? '  SCROLL' : '') + esc + '  L LECTURE';
   }
   if (run.done && run.str && p3MaxScroll() > 0) return 'SCROLL STRING' + esc + '  L LECTURE';
-  return l.task + esc + '  L LECTURE';
+  return l.task.replace(/~/g, '') + esc + '  L LECTURE';
 }
 
 /* ---- cards ---------------------------------------------------------------
@@ -1465,15 +1466,15 @@ function openLessonCard(i) {
   buttons.push({ label: 'CLOSE', fn: null });
   // The card stays short enough to leave P1's EXECUTE visible above it: one
   // task line, no blank line, no DONE. The top bar already reports DONE.
-  showCard(l.title, l.body + '\n~TASK:~ ' + l.task, MONITORS[l.focus].phos.main, buttons);
+  showCard(l.title, l.body + '\n\n~TASK:~ ' + l.task, MONITORS[l.focus].phos.main, buttons);
 }
 function openFreeCard() {
   showCard('FREE PLAY',
     'PRESETS:  1 TREE  2 KOCH  3 SIERPINSKI  4 HILBERT  5 DRAGON  6 BUSH\n' +
     'RECIPES TO BUILD ON ~GRAMMAR~:\n' +
-    '~F -> F+F--F+F~     EDGE FRACTAL (BALANCED TURNS REPLACE EACH SIDE)\n' +
-    '~F -> F[+F]F[-F]F~  BUSH (PAIRED BRACKETS GROW SYMMETRIC SHOOTS)\n' +
-    '~X -> F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n' +
+    '~F=F+F--F+F~     EDGE FRACTAL (BALANCED TURNS REPLACE EACH SIDE)\n' +
+    '~F=F[+F]F[-F]F~  BUSH (PAIRED BRACKETS GROW SYMMETRIC SHOOTS)\n' +
+    '~X=F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n' +
     'DRAG BEZELS TO MOVE MONITORS. 0 RESETS LAYOUT. ? REFERENCE. R REDRAW.',
     '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
 }
