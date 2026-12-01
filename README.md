@@ -68,7 +68,7 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 ## Lessons and cards
 
 Cards are lectures, not rewards. They stay open until you press CLOSE, and
-lesson cards always carry BACK / NEXT / CLOSE. Passing an exercise only marks
+lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus CLOSE. Passing an exercise only marks
 the lesson DONE; it never advances by itself and never opens a card. Press `L`
 or click the lesson name in the top bar to read the lecture again.
 
