@@ -25,22 +25,24 @@ summary instead of pretending to be legible.
 
 Three monitors, three jobs:
 
-* **P1 / GRAMMAR** - axiom, rule list, and the five interpreter parameters
-  (ANGLE, ITER, STEP, GLOW, TAPER). Click the axiom or a rule to edit it, or
-  `?=` to add a new rule; use `-`/`+` to step parameters, `Tab` to move on,
-  `Enter` to execute. LIVE redraws the current program on every edit (up to
-  20k symbols), without animating and without counting as a run.
+* **P1 / GRAMMAR** - axiom, rule list, the five interpreter parameters
+  (ANGLE, ITER, STEP, GLOW, TAPER) and the room's only EXECUTE. Click the axiom
+  or a rule to edit it, or `?=` to add a new rule; use `-`/`+` to step
+  parameters, `Tab` to move on, `Enter` to execute. LIVE redraws the current
+  program on every edit (up to 20k symbols), without animating and without
+  counting as a run.
 * **P3 / GROWTH** - the live symbol stream, the run bar, and afterwards the
   final string. A finished string stays on the glass, scrollable with the
   wheel, until the program changes. Every run sprouts from the top of this
-  monitor. In the intro this screen carries the only EXECUTE; afterwards
-  EXECUTE lives on P1, so the room has exactly one run button.
+  monitor.
 * **P4 / TRACE** - the derivation S0, S1, S2... plus the symbol legend.
 
-Before the first lesson, P1 and P4 show arrows pointing at P3. The first run is
-the surprise and the only performance with a camera: it follows the growing
-tip, then pulls back to frame the plant. After that the inventory row appears,
-and every later run grows in place without touching the view.
+Before the first lesson, P3 and P4 show arrows pointing at P1, whose GRAMMAR
+screen holds the axiom and one big EXECUTE. The first run is the surprise and
+the only performance with a camera: it lands on P3 and shows the string being
+written, then pans up and follows the growing tip, then pulls back to frame the
+plant. After that the inventory row appears, and every later run grows in place
+without touching the view.
 
 The monitors are windows: drag a bezel (or its surrounding padding) to move it.
 The middle monitor carries its plant with it; it holds still while a growth is

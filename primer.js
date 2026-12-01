@@ -624,11 +624,16 @@ function execute() {
   run.active = true;
   run.glowDirty = true;
   run.last = { symbols: str.length, segments: geo.drew, length: run.dur };
-  // The camera follows exactly one performance: the intro. Every later run
-  // grows where the reader is already looking and leaves the view alone.
-  camera.follow = ui.stage === 'intro';
-  camera.followAt = now();
-  if (camera.follow) camera.set(MONITORS.p3.cx, MONITORS.p3.cy - 4, 1.25);
+  // The camera performs only once: the intro. It lands on the growth screen
+  // first, lets the string be seen, then pans up and follows the tip. Every
+  // later run grows where the reader is already looking and leaves the view.
+  const intro = ui.stage === 'intro';
+  camera.follow = false;
+  run.followAt = 0;
+  if (intro) {
+    camera.set(MONITORS.p3.cx, MONITORS.p3.cy + 4, 1.65, .85);
+    run.followAt = now() + 1.25;
+  }
   if (ui.appsLive) bringToFront('p3');
   return true;
 }
@@ -646,6 +651,10 @@ function updateRun(dt) {
       drawSegment(plantGlow, s, MONITORS.p3.phos.bright, 3.6, .50);
       run.tip.x = s.x2; run.tip.y = s.y2;
       run.top = Math.min(run.top, s.y1, s.y2);
+    }
+    if (run.followAt && !camera.follow && t >= run.followAt) {
+      camera.follow = true;
+      camera.followAt = t;
     }
     if (camera.follow) {
       const sh = plantShift();
@@ -1043,9 +1052,29 @@ function drawArrowScreen(m, dir, t) {
   endScreen();
 }
 
+const INTRO_EXECUTE = { x: 12, y: 42, w: 152, h: 34 };
 function drawP1(t) {
   const m = MONITORS.p1, p = m.phos;
-  if (!ui.appsLive) { drawArrowScreen(m, 'right', t); return; }
+  if (!ui.appsLive) {
+    // The dark room teaches one thing: this is where a run starts. The grammar
+    // is already on screen, so the first EXECUTE is pressed next to the axiom.
+    const g = beginScreen(m);
+    const w = m.screen.w;
+    g.fillStyle = 'rgba(20,80,45,.18)'; g.fillRect(0, 0, w, 12);
+    text(g, 'GRAMMAR', 4, 3, p.main, 1);
+    text(g, 'AXIOM', 4, 19, p.dim, 1);
+    text(g, 'F', 40, 19, p.bright, 1);
+    const b = INTRO_EXECUTE;
+    const hot = editor.hover === 'execute';
+    g.strokeStyle = hot ? p.bright : p.main;
+    g.lineWidth = 1;
+    g.strokeRect(b.x + .5, b.y + .5, b.w - 1, b.h - 1);
+    if (hot) { g.fillStyle = 'rgba(200,255,221,.08)'; g.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
+    text(g, 'EXECUTE', b.x + b.w / 2, b.y + 10, hot ? p.bright : p.main, 2, 'center');
+    text(g, 'PRESS IT', w / 2, b.y + b.h + 8, p.dim, 1, 'center');
+    endScreen();
+    return;
+  }
   if (lodActive()) { drawLodScreen(m, 'EDIT'); return; }
   const g = beginScreen(m);
   g.fillStyle = 'rgba(20,80,45,.18)'; g.fillRect(0, 0, m.screen.w, 12);
@@ -1130,12 +1159,6 @@ function drawStepBox(g, x, y, label, p, hot) {
 // ---- P3: the growth screen -------------------------------------------------
 const P3_COLS = 30, P3_ROWS = 10;
 
-function p3ButtonRect() {
-  const w = MONITORS.p3.screen.w;
-  return ui.appsLive
-    ? { x: 34, y: 46, w: w - 68, h: 24 }
-    : { x: 34, y: 40, w: w - 68, h: 30 };
-}
 function wrappedRun() {
   if (run.wrap && run.wrap.str === run.str) return run.wrap.lines;
   const lines = [];
@@ -1181,6 +1204,7 @@ function drawP3String(g, p, w, h, cursor) {
 
 function drawP3(t) {
   const m = MONITORS.p3, p = m.phos;
+  if (!ui.appsLive && !run.active && !run.done) { drawArrowScreen(m, 'left', t); return; }
   if (lodActive()) {
     drawLodScreen(m, run.error ? 'ERROR' : run.active ? Math.round(run.p * 100) + 'PCT' : (run.done && run.str) ? 'FINAL' : 'READY');
     return;
@@ -1219,19 +1243,7 @@ function drawP3(t) {
     text(g, 'CHECK THE RULES', w / 2, 33, p.dim, 1, 'center');
   }
 
-  // The intro's only lit control. Once the machine is open, EXECUTE lives on
-  // the grammar screen, so there is exactly one run button in the room.
-  if (!ui.appsLive) {
-    const b = p3ButtonRect();
-    g.strokeStyle = p.main;
-    g.lineWidth = 1;
-    g.strokeRect(b.x + .5, b.y + .5, b.w - 1, b.h - 1);
-    text(g, 'EXECUTE', b.x + b.w / 2, b.y + 11, p.main, 2, 'center');
-  }
-  if (!run.error) {
-    if (!ui.appsLive) text(g, 'PRESS IT', w / 2, 86, p.dim, 1, 'center');
-    else text(g, 'READY  ' + ruleList().length + ' RULES', w / 2, 88, p.dim, 1, 'center');
-  }
+  if (!run.error) text(g, 'READY  ' + ruleList().length + ' RULES', w / 2, 88, p.dim, 1, 'center');
   endScreen();
 }
 
@@ -1262,7 +1274,7 @@ const LEGEND = [
 
 function drawP4(t) {
   const m = MONITORS.p4, p = m.phos;
-  if (!ui.appsLive) { drawArrowScreen(m, 'left', t); return; }
+  if (!ui.appsLive && !run.active && !run.done) { drawArrowScreen(m, 'left', t); return; }
   if (lodActive()) { drawLodScreen(m, 'TRACE'); return; }
   const g = beginScreen(m);
   const w = m.screen.w, h = m.screen.h;
@@ -1314,11 +1326,12 @@ const LESSONS = [
     title: 'A LINE',
     preset: PRESETS.line,
     focus: 'p1',
-    body: 'A SYMBOL IS ONE CHARACTER IN THE STRING.\n' +
-          '~F~ TELLS THE PEN TO STEP FORWARD AND DRAW A LINE.\n' +
-          'THE AXIOM ON THE ~GRAMMAR~ SCREEN IS THE STARTING STRING. HERE IT IS JUST ~F~.\n' +
-          '~GROWTH~ WALKS EACH SYMBOL AS THE PEN DRAWS; ~TRACE~ RECORDS IT AS ~S0~.\n' +
-          'THIS IS ALL A LINE IS.',
+    body: 'AN L-SYSTEM REWRITES STRINGS. THE STRING IS THE RESULT.\n' +
+          'THE DRAWING IS AN INTERPRETATION OF THAT STRING.\n' +
+          'IT STARTS WITH THE AXIOM AND REWRITES IT BY THE RULES.\n' +
+          '~GRAMMAR~ SHOWS AXIOM=~F~. NO RULES YET, SO THE RESULT IS STILL ~F~.\n' +
+          '~F~ MEANS: STEP FORWARD AND DRAW ONE STRAIGHT SEGMENT.\n' +
+          'THIS LESSON DRAWS ONE SEGMENT. RULES COME NEXT.',
     task: 'PRESS EXECUTE',
     check: () => true
   },
@@ -1451,17 +1464,17 @@ function openLessonCard(i) {
     ? { label: 'NEXT >', fn: () => startLesson(i + 1) }
     : { label: 'FREE PLAY >', fn: () => startFree() });
   buttons.push({ label: 'CLOSE', fn: null });
-  const taskLine = '\n\n~TASK:~ ' + l.task;
-  const done = ui.passed[i] ? '\nEXERCISE DONE.' : '';
-  showCard(l.title, l.body + taskLine + done, MONITORS[l.focus].phos.main, buttons);
+  // The card stays short enough to leave P1's EXECUTE visible above it: one
+  // task line, no blank line, no DONE. The top bar already reports DONE.
+  showCard(l.title, l.body + '\n~TASK:~ ' + l.task, MONITORS[l.focus].phos.main, buttons);
 }
 function openFreeCard() {
   showCard('FREE PLAY',
-    'PRESETS:  1 TREE  2 KOCH  3 SIERPINSKI  4 HILBERT  5 DRAGON  6 BUSH\n\n' +
+    'PRESETS:  1 TREE  2 KOCH  3 SIERPINSKI  4 HILBERT  5 DRAGON  6 BUSH\n' +
     'RECIPES TO BUILD ON ~GRAMMAR~:\n' +
     '~F -> F+F--F+F~     EDGE FRACTAL (BALANCED TURNS REPLACE EACH SIDE)\n' +
     '~F -> F[+F]F[-F]F~  BUSH (PAIRED BRACKETS GROW SYMMETRIC SHOOTS)\n' +
-    '~X -> F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n\n' +
+    '~X -> F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n' +
     'DRAG BEZELS TO MOVE MONITORS. 0 RESETS LAYOUT. ? REFERENCE. R REDRAW.',
     '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
 }
@@ -1774,6 +1787,7 @@ function monitorFrameAt(world) {
 }
 
 function hitP1(local) {
+  if (!ui.appsLive) return (!run.active && inRect(INTRO_EXECUTE, local)) ? 'execute' : null;
   if (lodActive()) return null;
   if (local.y >= 12 && local.y < 21) return 'axiom';
   const keys = ruleList();
@@ -1796,9 +1810,7 @@ function hitP1(local) {
   return null;
 }
 function hitP3(local) {
-  if (run.active || (run.done && run.str)) return null;
-  if (lodActive()) return !ui.appsLive ? 'execute' : null;
-  return inRect(p3ButtonRect(), local) ? 'execute' : null;
+  return null;   // P3 is a display; the run button lives on P1
 }
 /* ---- pointer ------------------------------------------------------------- */
 function updateHover(world) {
@@ -1821,10 +1833,10 @@ function updateHover(world) {
     return;
   }
   const frameId = monitorFrameAt(world);
-  if (frameId && (ui.appsLive || frameId === 'p3')) { ui.hover = 'monitor'; return; }
+  if (frameId && (ui.appsLive || frameId === 'p1')) { ui.hover = 'monitor'; return; }
   const id = monitorAt(world);
   if (!id) return;
-  if (!ui.appsLive && id !== 'p3') return;   // nothing to press on the side screens yet
+  if (!ui.appsLive && id !== 'p1') return;   // before the first run only P1 has a control
   const local = screenLocal(MONITORS[id], world);
   if (id === 'p1') editor.hover = hitP1(local);
   else if (id === 'p3') editor.hover = hitP3(local) === 'execute' ? 'grow' : null;
@@ -1871,7 +1883,7 @@ function handlePointerDown(world, screenPt) {
   }
   const frameId = monitorFrameAt(world);
   if (frameId) {
-    if (!ui.appsLive && frameId !== 'p3') { ui.mouse.drag.mode = 'none'; return; }
+    if (!ui.appsLive && frameId !== 'p1') { ui.mouse.drag.mode = 'none'; return; }
     initAudio();
     bringToFront(frameId);
     // The growing plant is cached in world coordinates anchored to P3's
@@ -1889,7 +1901,7 @@ function handlePointerDown(world, screenPt) {
   const id = monitorAt(world);
   if (id) {
     ui.mouse.drag.mode = 'screen';
-    if (!ui.appsLive && id !== 'p3') return;
+    if (!ui.appsLive && id !== 'p1') return;
     initAudio();
     bringToFront(id);
     const local = screenLocal(MONITORS[id], world);
