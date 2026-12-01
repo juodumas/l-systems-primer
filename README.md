@@ -3,7 +3,8 @@
 An interactive primer on Lindenmayer systems, set in a dark room.
 Plain HTML, CSS and JavaScript; no build step, no dependencies.
 
-Open `index.html` directly in a browser; no server is required.
+Open `index.html` directly in a browser; no server is required. A hosted copy runs at
+https://juodumas.github.io/l-systems-primer/.
 
 ## Files
 
