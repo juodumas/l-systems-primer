@@ -826,21 +826,26 @@ function drawRoom(t) {
 const screenPower = { p1: 0, p3: 0, p4: 0 };
 const editor = { field: null, caret: 0, pendingKey: false, hover: null };
 
+// One row per parameter: a label, then [ -  value  + ]. Button x positions are
+// derived from valueX/valW so a wider value can never collide with them.
 const EDIT_LAYOUT = {
   axiom: { x: 4, y: 13, valueX: 40 },
   ruleY: i => 26 + i * 9,
   ruleValueX: 24,
   rulesMax: 5,
   params: [
-    { key: 'angle', label: 'ANGLE', y: 69, x: 4, minus: 36, value: 50, plus: 56, step: 5, min: 0, max: 180, fmt: v => String(v) },
-    { key: 'iter', label: 'ITER', y: 69, x: 70, minus: 96, value: 110, plus: 116, step: 1, min: 0, max: 12, fmt: v => String(v) },
-    { key: 'step', label: 'STEP', y: 78, x: 4, minus: 30, value: 44, plus: 52, step: 1, min: 0, max: 40, fmt: v => v + 'ms' },
-    { key: 'glow', label: 'GLOW', y: 78, x: 68, minus: 96, value: 108, plus: 118, step: .2, min: 0, max: 5, fmt: v => v.toFixed(1) },
-    { key: 'taper', label: 'TAPER', y: 87, x: 4, minus: 40, value: 54, plus: 68, step: .05, min: .2, max: 1, fmt: v => v.toFixed(2) }
+    { key: 'angle', label: 'ANGLE', x: 2, y: 69, valueX: 52, valW: 18, step: 5, min: 0, max: 180, fmt: v => String(v) },
+    { key: 'iter', label: 'ITER', x: 90, y: 69, valueX: 134, valW: 18, step: 1, min: 0, max: 12, fmt: v => String(v) },
+    { key: 'step', label: 'STEP', x: 2, y: 78, valueX: 52, valW: 24, step: 1, min: 0, max: 40, fmt: v => v + 'MS' },
+    { key: 'glow', label: 'GLOW', x: 90, y: 78, valueX: 134, valW: 18, step: .2, min: 0, max: 5, fmt: v => v.toFixed(1) },
+    { key: 'taper', label: 'TAPER', x: 2, y: 87, valueX: 58, valW: 24, step: .05, min: .2, max: 1, fmt: v => v.toFixed(2) }
   ],
   execute: { x: 22, y: 95, w: 96, h: 12 },
   live: { x: 124, y: 95, w: 48, h: 12 }
 };
+function paramButtons(prm) {
+  return { minus: prm.valueX - prm.valW / 2 - 9, plus: prm.valueX + prm.valW / 2 + 1 };
+}
 
 function ruleList() { return Object.keys(program.rules); }
 
@@ -870,7 +875,9 @@ function drawP1(t) {
   g.fillStyle = 'rgba(20,80,45,.18)'; g.fillRect(0, 0, m.screen.w, 12);
   text(g, 'GRAMMAR', 4, 3, p.main, 1);
   const secs = runSeconds();
-  text(g, secs === null ? 'RUN BIG' : 'RUN ' + secs.toFixed(1) + 'S', 172, 3, p.dim, 1, 'right');
+  const head = run.error ? run.error
+    : (secs === null ? 'BIG' : 'RUN ' + secs.toFixed(1) + 'S');
+  text(g, head, 172, 3, run.error ? p.bright : p.dim, 1, 'right');
 
   // axiom
   const axFocus = editor.field === 'axiom';
@@ -906,10 +913,11 @@ function drawP1(t) {
 
   // parameters
   for (const prm of EDIT_LAYOUT.params) {
+    const bt = paramButtons(prm);
     text(g, prm.label, prm.x, prm.y, p.dim, 1);
-    drawStepBox(g, prm.minus, prm.y - 1, '-', p, editor.hover === prm.key + '-');
-    text(g, prm.fmt(program[prm.key]), prm.value, prm.y, p.main, 1, 'center');
-    drawStepBox(g, prm.plus, prm.y - 1, '+', p, editor.hover === prm.key + '+');
+    drawStepBox(g, bt.minus, prm.y - 1, '-', p, editor.hover === prm.key + '-');
+    text(g, prm.fmt(program[prm.key]), prm.valueX, prm.y, p.main, 1, 'center');
+    drawStepBox(g, bt.plus, prm.y - 1, '+', p, editor.hover === prm.key + '+');
   }
 
   // execute
@@ -928,7 +936,6 @@ function drawP1(t) {
   if (ui.live) { g.fillStyle = p.main; g.fillRect(lv.x + 4, lv.y + 4, 3, 3); }
   text(g, 'LIVE', lv.x + 12, lv.y + 3, ui.live ? p.bright : (lhot ? p.main : p.dim), 1);
 
-  if (run.error) text(g, run.error, 4, 103, p.bright, 1);
 }
 
 function drawCaret(g, x, y, p) {
@@ -1379,8 +1386,9 @@ function hitP1(local) {
   }
   for (const prm of EDIT_LAYOUT.params) {
     if (local.y >= prm.y - 2 && local.y <= prm.y + 9) {
-      if (local.x >= prm.minus - 2 && local.x <= prm.minus + 9) return prm.key + '-';
-      if (local.x >= prm.plus - 2 && local.x <= prm.plus + 9) return prm.key + '+';
+      const bt = paramButtons(prm);
+      if (local.x >= bt.minus - 2 && local.x <= bt.minus + 9) return prm.key + '-';
+      if (local.x >= bt.plus - 2 && local.x <= bt.plus + 9) return prm.key + '+';
     }
   }
   if (inRect(EDIT_LAYOUT.execute, local)) return 'execute';
