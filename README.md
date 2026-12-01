@@ -44,8 +44,7 @@ Before the first lesson, RESULT and TRACE show arrows pointing at GRAMMAR, whose
 screen holds the axiom and one big EXECUTE. The first run is the surprise and
 the only performance with a camera: it lands on RESULT and shows the string being
 written, then pans up and follows the growing tip, then pulls back to frame the
-plant. After that the inventory row appears, and every later run grows in place
-without touching the view.
+plant. Every later run grows in place without touching the view.
 
 The monitors are fixed in the room. Click a screen to bring it into focus;
 the RESULT screen carries the plant that grows from its top.

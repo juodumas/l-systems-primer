@@ -694,7 +694,7 @@ const camera = {
       this.fitBox({
         x1: Math.min(room.x1, b.x1), y1: Math.min(room.y1, b.y1),
         x2: Math.max(room.x2, b.x2), y2: Math.max(room.y2, b.y2)
-      }, 22, H - 40);
+      }, 22, H - 14);
       return;
     }
     this.box = null;
@@ -710,11 +710,10 @@ const camera = {
   fitBox(box, topInset, bottomInset) {
     const w = Math.max(60, box.x2 - box.x1);
     const h = Math.max(60, box.y2 - box.y1);
-    const top = topInset || 24, bottom = bottomInset || H - 42;
+    const top = topInset || 24, bottom = bottomInset || H - 14;
     const z = clamp(Math.min((W - 90) / w, (bottom - top) / h), .34, 2.2);
     this.box = box;
     this.follow = false;
-    // nudge the subject up so the inventory bar does not cover its feet
     const lift = (H / 2 - (top + bottom) / 2) / z;
     this.set((box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2 + lift, z);
     this.bounds = {
@@ -1528,21 +1527,6 @@ function onRunComplete() {
 }
 
 /* ---- room chrome ---------------------------------------------------------- */
-const INV = {
-  h: 34, w: 78, gap: 82, x0: 6, y: () => H - 34,
-  ids: ['p1', 'p3', 'p4']
-};
-function inventoryAt(pt) {
-  if (!ui.appsLive) return null;
-  const y = INV.y();
-  if (pt.y < y || pt.y > y + INV.h) return null;
-  for (let i = 0; i < INV.ids.length; i++) {
-    const x = INV.x0 + i * INV.gap;
-    if (pt.x >= x && pt.x <= x + INV.w) return INV.ids[i];
-  }
-  return null;
-}
-
 function drawHUD(t) {
   if (!ui.appsLive) return;
   ctx.save();
@@ -1563,47 +1547,10 @@ function drawHUD(t) {
   }
   text(ctx, label, W - 8, 4, ui.hoverLesson ? '#c8e6d5' : '#5f8f78', 1, 'right');
 
-  // bottom inventory (hidden while a card is up)
+  // hint floats over the floor; no bar, no inventory
   if (ui.card) { ctx.restore(); return; }
-  const barH = INV.h;
-  const y = INV.y();
-  ctx.fillStyle = 'rgba(3,6,5,.97)';
-  ctx.fillRect(0, y, W, barH);
-  ctx.fillStyle = 'rgba(90,140,115,.16)';
-  ctx.fillRect(0, y, W, 1);
-  INV.ids.forEach((id, i) => {
-    const m = MONITORS[id], p = m.phos;
-    const bx = INV.x0 + i * INV.gap, bw = INV.w;
-    const active = ui.focus === id;
-    if (active) {
-      ctx.fillStyle = p.bloom + '.08)';
-      ctx.fillRect(bx, y + 3, bw, barH - 6);
-      ctx.fillStyle = p.main;
-      ctx.fillRect(bx, y + 3, bw, 1);
-    }
-    const ix = bx + 6, iy = y + 10;
-    ctx.fillStyle = '#0a0f0c';
-    ctx.fillRect(ix, iy, 20, 14);
-    ctx.fillStyle = active ? p.glass : '#050807';
-    ctx.fillRect(ix + 2, iy + 2, 16, 9);
-    if (active) {
-      ctx.fillStyle = p.main;
-      ctx.globalAlpha = .45;
-      ctx.fillRect(ix + 3, iy + 3, 14, 7);
-      ctx.globalAlpha = 1;
-    }
-    ctx.fillStyle = active ? p.main : '#3c5c4c';
-    ctx.fillRect(ix + 7, iy + 12, 6, 1);
-    if (p.name) {
-      text(ctx, p.name, bx + 32, y + 8, active ? p.main : '#3c5c4c', 1);
-      text(ctx, p.role, bx + 32, y + 18, active ? p.dim : '#2a4036', 1);
-    } else {
-      text(ctx, p.role, bx + 32, y + 11, active ? p.main : '#3c5c4c', 1);
-    }
-  });
-  // hint on the right of the bar
   const hint = currentHint();
-  if (hint) text(ctx, hint, W - 10, y + 13, '#5f8f78', 1, 'right');
+  if (hint) text(ctx, hint, W - 10, H - 10, '#5f8f78', 1, 'right');
   ctx.restore();
 }
 
@@ -1818,13 +1765,6 @@ function handlePointerDown(world, screenPt) {
       ui.mouse.drag.mode = 'none';
       openLessonCard(ui.lesson); return;
     }
-  }
-  const inv = inventoryAt(screenPt);
-  if (inv) {
-    ui.mouse.drag.mode = 'none';
-    if (inv !== 'p1') editor.field = null;
-    if (ui.focus !== inv) { ui.focus = inv; camera.focus(inv); sClick(); }
-    return;
   }
   const id = monitorAt(world);
   if (id) {
