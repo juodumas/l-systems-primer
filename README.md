@@ -76,8 +76,8 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 
 ## Lessons and cards
 
-Cards are lectures, not rewards. They stay open until you press CLOSE (you can still wheel-zoom and drag outside the card to inspect the monitors), and
-lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus CLOSE. Clicks outside an open
+Cards are lectures, not rewards. They stay open until you press HIDE (you can still wheel-zoom and drag outside the card to inspect the monitors), and
+lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus HIDE. Clicks outside an open
 card reach the room, so the GRAMMAR EXECUTE can be pressed while the lecture is still up. Passing an exercise only marks
 the lesson DONE; it never advances by itself and never opens a card. Press `L`
 or click the lesson name in the top bar to read the lecture again (or reopen

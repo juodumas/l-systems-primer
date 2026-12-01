@@ -1417,7 +1417,7 @@ function currentHint() {
    card, so the reader cannot skip it by reflex.
    -------------------------------------------------------------------------- */
 function showCard(title, body, color, buttons, opts) {
-  const list = (buttons && buttons.length) ? buttons : [{ label: 'CLOSE', fn: null }];
+  const list = (buttons && buttons.length) ? buttons : [{ label: 'HIDE', fn: null }];
   ui.card = {
     title, body, color: color || '#3dff88',
     buttons: list,
@@ -1464,7 +1464,7 @@ function openLessonCard(i) {
   buttons.push(i < LESSONS.length - 1
     ? { label: 'NEXT >', fn: () => startLesson(i + 1) }
     : { label: 'FREE PLAY >', fn: () => startFree() });
-  buttons.push({ label: 'CLOSE', fn: null });
+  buttons.push({ label: 'HIDE', fn: null });
   // The card stays short enough to leave P1's EXECUTE visible above it: one
   // task line, no blank line, no DONE. The top bar already reports DONE.
   showCard(l.title, l.body + '\n\n~TASK:~ ' + l.task, MONITORS[l.focus].phos.main, buttons);
@@ -1477,7 +1477,7 @@ function openFreeCard() {
     '~F=F[+F]F[-F]F~  BUSH (PAIRED BRACKETS GROW SYMMETRIC SHOOTS)\n' +
     '~X=F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n' +
     'DRAG BEZELS TO MOVE MONITORS. 0 RESETS LAYOUT. ? REFERENCE. R REDRAW.',
-    '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
+    '#dfe9ff', [{ label: 'HIDE', fn: null }]);
 }
 function startFree() {
   ui.lesson = LESSONS.length;
@@ -2183,7 +2183,7 @@ window.addEventListener('keydown', ev => {
       'A FINISHED DRAWING IS SCALED TO FIT THE ROOM; NOTHING ELSE IS ADDED.',
       '#dfe9ff', [
         { label: 'RESET LAYOUT', fn: () => { resetMonitors(); saveSessionSoon(); dismissCard(); } },
-        { label: 'CLOSE', fn: null }
+        { label: 'HIDE', fn: null }
       ]);
     return;
   }
