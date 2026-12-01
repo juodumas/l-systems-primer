@@ -440,14 +440,6 @@ const LSYS = (() => {
     return out;
   }
 
-  // Rewrite every symbol at once, once per iteration. Throws TOO BIG rather
-  // than quietly truncating.
-  function expand(axiom, rules, iterations) {
-    let s = String(axiom || '').toUpperCase();
-    for (let it = 0; it < iterations; it++) s = step(s, rules, CAP);
-    return s;
-  }
-
   // Turtle interpretation. Returns unit-space segments and a bounding box.
   // Action set (the whole vocabulary):
   //   F G  forward, drawing
@@ -508,7 +500,7 @@ const LSYS = (() => {
     return { segs, box, scale };
   }
 
-  return { step, expand, turtle, place, CAP };
+  return { step, turtle, place, CAP };
 })();
 
 /* ---------------------------------------------------------------------------
@@ -685,14 +677,11 @@ function derivations() {
   const key = program.axiom + '|' + JSON.stringify(program.rules) + '|' + program.iter;
   if (derivCache.key === key) return derivCache;
   const steps = [String(program.axiom || '').toUpperCase()];
-  let total = steps[0].length;
   for (let i = 0; i < program.iter; i++) {
     let next;
     try { next = LSYS.step(steps[steps.length - 1], program.rules, 160000); }
     catch (e) { break; }
     steps.push(next);
-    total += next.length;
-    if (total > 400000) break;
   }
   const stats = steps.map(ruleCounts);
   derivCache = { key, steps, stats, complete: steps.length === program.iter + 1 };
@@ -1380,7 +1369,7 @@ function traceWindow() {
   const next = d.steps[gen + 1];
   const vis = TRACE.cols * TRACE.rowsSk;
   const scroll = trace.scroll;
-  const key = d.key + '|' + gen + '|' + scroll + '|' + next;
+  const key = d.key + '|' + gen + '|' + scroll;
   if (trace.win && trace.win.key === key) return trace.win;
   let out = '';
   const spans = [];
@@ -1391,7 +1380,6 @@ function traceWindow() {
       const rep = traceRule(ch) ? program.rules[ch] : ch;
       spans.push({ start: out.length, end: out.length + rep.length });
       out += rep;
-      if (out.length > TRACE.cols * TRACE.rowsNext) break;
     }
   }
   trace.win = { key, out, spans, scroll };
@@ -1406,7 +1394,7 @@ function traceMaxScroll() {
 function drawP4(t) {
   const m = MONITORS.p4, p = m.phos;
   if (!ui.appsLive && !run.active && !run.done) { drawArrowScreen(m, 'left', t); return; }
-  if (lodActive()) { drawLodScreen(m, 'TRACE'); return; }
+  if (lodActive()) { drawLodScreen(m, 'S' + Math.min(trace.gen, program.iter) + '/' + program.iter); return; }
   const { d, gen, cur, maxGen } = traceSlice();
   const g = beginScreen(m);
   const w = m.screen.w;
@@ -1443,7 +1431,7 @@ function drawP4(t) {
     const x = 4 + col * TRACE.pitch, y = TRACE.skY + row * TRACE.line;
     const idx = trace.scroll + i;
     const invert = idx === trace.hover || idx === trace.pin;
-    if (invert) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 9); }
+    if (invert) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 8); }
     const color = invert ? '#04070c' : (traceRule(slice[i]) ? p.bright : p.dim);
     text(g, slice[i], x, y, color, 1);
   }
@@ -1456,20 +1444,28 @@ function drawP4(t) {
 
   // generation k+1, aligned to the visible slice of k
   const win = traceWindow();
+  const viewLen = TRACE.cols * TRACE.rowsNext;
   const focus = trace.hover >= 0 ? trace.hover : trace.pin;
   const span = (focus >= trace.scroll && focus < trace.scroll + slice.length)
     ? win.spans[focus - trace.scroll] : null;
+  // A long replacement can push the focused symbol's output past the pane.
+  // Re-base the pane on it rather than silently highlighting nothing.
+  let base = 0;
+  if (span && span.start >= viewLen && win.out.length > viewLen) {
+    base = Math.max(0, Math.min(span.start - TRACE.cols, win.out.length - viewLen));
+  }
   if (gen < maxGen) {
-    for (let i = 0; i < win.out.length && i < TRACE.cols * TRACE.rowsNext; i++) {
+    if (base > 0) text(g, '..', w - 4, TRACE.divY, p.dim, 1, 'right');
+    for (let i = 0; i < viewLen && base + i < win.out.length; i++) {
       const row = Math.floor(i / TRACE.cols), col = i % TRACE.cols;
       const x = 4 + col * TRACE.pitch, y = TRACE.nextY + row * TRACE.line;
-      const hot = span && i >= span.start && i < span.end;
-      if (hot) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 9); }
-      text(g, win.out[i], x, y, hot ? '#04070c' : p.main, 1);
+      const hot = span && base + i >= span.start && base + i < span.end;
+      if (hot) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 8); }
+      text(g, win.out[base + i], x, y, hot ? '#04070c' : p.main, 1);
     }
   } else {
     text(g, d.complete ? 'FINAL STRING' : 'TOO BIG TO FINISH', 4, TRACE.nextY, p.bright, 1);
-    text(g, 'EXECUTE DRAWS IT', 4, TRACE.nextY + TRACE.line + 3, p.dim, 1);
+    text(g, d.complete ? 'EXECUTE DRAWS IT' : 'LOWER ITER OR SIMPLIFY', 4, TRACE.nextY + TRACE.line + 3, p.dim, 1);
   }
 
   // footer: the hovered/pinned symbol's rule
@@ -1490,9 +1486,9 @@ function hitP4(local) {
   if (!ui.appsLive || lodActive()) return null;
   if (ui.p4Prev && inRect(ui.p4Prev, local)) return 'prev';
   if (ui.p4Next && inRect(ui.p4Next, local)) return 'next';
-  if (local.y >= TRACE.skY - 2 && local.y < TRACE.skY + TRACE.rowsSk * TRACE.line) {
+  if (local.y >= TRACE.skY && local.y < TRACE.skY + TRACE.rowsSk * TRACE.line) {
     const col = Math.floor((local.x - 4) / TRACE.pitch);
-    const row = Math.floor((local.y - (TRACE.skY - 2)) / TRACE.line);
+    const row = Math.floor((local.y - TRACE.skY) / TRACE.line);
     if (col < 0 || col >= TRACE.cols || row < 0 || row >= TRACE.rowsSk) return null;
     const { cur } = traceSlice();
     const idx = trace.scroll + row * TRACE.cols + col;
@@ -1835,7 +1831,7 @@ function cardLines(c) {
 }
 function cardMetrics(c) {
   const lines = cardLines(c);
-  let bw = textWidth3(c.title || '');
+  let bw = textWidth(c.title || '');
   for (const ln of lines) bw = Math.max(bw, textWidth3(String(ln).replace(/~/g, '')));
   const w = clamp(bw + 28, 260, 470);
   const h = 27 + lines.length * 8 + 20;
@@ -2001,7 +1997,7 @@ function updateHover(world) {
   else if (id === 'p4') {
     const hit = hitP4(local);
     trace.hover = (hit && hit.startsWith('sym:')) ? +hit.slice(4) : -1;
-    ui.hover = hit ? 'monitor' : null;
+    ui.hover = (hit || ui.focus !== 'p4') ? 'monitor' : null;
     return;
   }
   ui.hover = 'monitor';
@@ -2056,6 +2052,7 @@ function handlePointerDown(world, screenPt) {
     if (id !== 'p1') editor.field = null;
     if (ui.focus !== id) { ui.focus = id; camera.focus(id); sClick(); return; }
     if (id === 'p1') handleP1(local);
+    else if (id === 'p4') handleP4(local);
     return;
   }
   editor.field = null;
@@ -2237,11 +2234,11 @@ canvasEl.addEventListener('wheel', ev => {
   const p = toCanvas(ev);
   if (!ui.card) {
     const world = camera.toWorld(p.x, p.y);
-    if (screenHit(MONITORS.p3, world) && run.done && run.str) {
+    if (screenHit(MONITORS.p3, world) && !lodActive() && run.done && run.str) {
       run.scroll = clamp(run.scroll + (ev.deltaY < 0 ? -2 : 2), 0, p3MaxScroll());
       return;
     }
-    if (screenHit(MONITORS.p4, world) && ui.appsLive && traceMaxScroll() > 0) {
+    if (screenHit(MONITORS.p4, world) && !lodActive() && ui.appsLive && traceMaxScroll() > 0) {
       trace.scroll = clamp(trace.scroll + (ev.deltaY < 0 ? -TRACE.cols : TRACE.cols), 0, traceMaxScroll());
       trace.win = null;
       return;
@@ -2257,14 +2254,14 @@ window.addEventListener('keydown', ev => {
   if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }
   if (ui.card) {
     if (ev.key === 'Escape') { dismissCard(); return; }
+    // The room behind a card is live: clicks already pass through to GRAMMAR,
+    // so the editor must keep its keys while the lecture is open.
+    if (ui.focus === 'p1' && editor.field && editorKey(ev)) { ev.preventDefault(); return; }
     if ((ev.key === '?' || ev.key === 'h' || ev.key === 'H') && ui.appsLive) {
       if (ui.card.title === 'REFERENCE') dismissCard();
       else openReferenceCard();
       return;
     }
-    // The room behind a card is live: clicks already pass through to GRAMMAR,
-    // so the editor must keep its keys while the lecture is open.
-    if (ui.focus === 'p1' && editor.field && editorKey(ev)) { ev.preventDefault(); return; }
     return;
   }
   if (ui.focus === 'p1' && editor.field) {
