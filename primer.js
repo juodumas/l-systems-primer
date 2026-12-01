@@ -437,6 +437,8 @@ function cloneProgram(p) {
 function loadProgram(p) {
   const c = cloneProgram(p);
   Object.assign(program, c);
+  editor.field = null;
+  editor.scroll = 0;
   invalidate();
 }
 const PRESETS = {
@@ -536,6 +538,7 @@ function invalidate() {
   run.scroll = 0;
   run.wrap = null;
   clearPlant();
+  camera.box = null;
   if (ui.live) renderInstant();
   saveSessionSoon();
 }
@@ -609,6 +612,7 @@ function execute() {
   run.str = str;
   run.total = str.length;
   run.placed = LSYS.place(geo, p3Origin());
+  camera.box = run.placed.box;
   run.dur = clamp(str.length * program.step / 1000, .25, 12);
   if (program.step === 0) run.dur = .12;
   run.t0 = now();
@@ -620,7 +624,7 @@ function execute() {
   camera.follow = ui.stage === 'intro';
   camera.followAt = now();
   if (camera.follow) camera.set(MONITORS.p3.cx, MONITORS.p3.cy - 4, 1.25);
-  if (ui.appsLive) { ui.focus = 'p3'; bringToFront('p3'); }
+  if (ui.appsLive) bringToFront('p3');
   return true;
 }
 
@@ -689,10 +693,18 @@ const camera = {
     this.follow = false;
     this.bounds = { x1: -160, y1: -120, x2: WORLD.w + 160, y2: WORLD.h };
     const room = { x1: 18, y1: 654, x2: 722, y2: 902 };
-    if (this.box) {
+    let b = this.box;
+    if (!b && run.placed) {
+      const sh = plantShift();
+      b = {
+        x1: run.placed.box.x1 + sh.x, y1: run.placed.box.y1 + sh.y,
+        x2: run.placed.box.x2 + sh.x, y2: run.placed.box.y2 + sh.y
+      };
+    }
+    if (b) {
       this.fitBox({
-        x1: Math.min(room.x1, this.box.x1), y1: Math.min(room.y1, this.box.y1),
-        x2: Math.max(room.x2, this.box.x2), y2: Math.max(room.y2, this.box.y2)
+        x1: Math.min(room.x1, b.x1), y1: Math.min(room.y1, b.y1),
+        x2: Math.max(room.x2, b.x2), y2: Math.max(room.y2, b.y2)
       }, 22, H - 40);
       return;
     }
@@ -751,6 +763,7 @@ const camera = {
     else this.x = (b.x1 + b.x2) / 2;
     if (b.y2 - b.y1 > hh * 2) this.y = clamp(this.y, b.y1 + hh, b.y2 - hh);
     else this.y = (b.y1 + b.y2) / 2;
+    if (!this.anim && !this.follow) { this.tx = this.x; this.ty = this.y; }
   },
   apply() {
     ctx.translate(W / 2, H / 2);
@@ -972,25 +985,51 @@ function bringToFront(id) {
     zorder.push(id);
   }
 }
-const editor = { field: null, caret: 0, pendingKey: false, hover: null };
+const editor = { field: null, caret: 0, scroll: 0, hover: null };
 
 // One row per parameter: a label, then [ -  value  + ]. Button x positions are
 // derived from valueX/valW so a wider value can never collide with them.
 const EDIT_LAYOUT = {
-  axiom: { x: 4, y: 13, valueX: 40 },
-  ruleY: i => 26 + i * 9,
+  axiom: { x: 4, y: 13, valueX: 40, cols: 22 },
+  ruleY: i => 24 + i * 8,
   ruleValueX: 24,
+  ruleCols: 24,
   rulesMax: 5,
   params: [
-    { key: 'angle', label: 'ANGLE', x: 2, y: 69, valueX: 66, valW: 34, step: 5, min: -180, max: 180, fmt: v => String(v) },
-    { key: 'iter', label: 'ITER', x: 96, y: 69, valueX: 150, valW: 24, step: 1, min: 0, max: 12, fmt: v => String(v) },
-    { key: 'step', label: 'STEP', x: 2, y: 78, valueX: 66, valW: 34, step: 1, min: 0, max: 40, fmt: v => v + 'MS' },
-    { key: 'glow', label: 'GLOW', x: 96, y: 78, valueX: 150, valW: 24, step: .2, min: 0, max: 5, fmt: v => v.toFixed(1) },
-    { key: 'taper', label: 'TAPER', x: 2, y: 87, valueX: 66, valW: 34, step: .05, min: .2, max: 1, fmt: v => v.toFixed(2) }
+    { key: 'angle', label: 'ANGLE', x: 2, y: 68, valueX: 66, valW: 34, step: 5, min: -180, max: 180, fmt: v => String(v) },
+    { key: 'iter', label: 'ITER', x: 96, y: 68, valueX: 150, valW: 24, step: 1, min: 0, max: 12, fmt: v => String(v) },
+    { key: 'step', label: 'STEP', x: 2, y: 77, valueX: 66, valW: 34, step: 1, min: 0, max: 40, fmt: v => v + 'MS' },
+    { key: 'glow', label: 'GLOW', x: 96, y: 77, valueX: 150, valW: 24, step: .2, min: 0, max: 5, fmt: v => v.toFixed(1) },
+    { key: 'taper', label: 'TAPER', x: 2, y: 86, valueX: 66, valW: 34, step: .05, min: .2, max: 1, fmt: v => v.toFixed(2) }
   ],
-  execute: { x: 22, y: 95, w: 96, h: 12 },
-  live: { x: 124, y: 95, w: 48, h: 12 }
+  execute: { x: 22, y: 96, w: 96, h: 12 },
+  live: { x: 124, y: 96, w: 48, h: 12 }
 };
+function fieldCols(field) {
+  return field === 'axiom' ? EDIT_LAYOUT.axiom.cols : EDIT_LAYOUT.ruleCols;
+}
+function syncEditorScroll(str, cols) {
+  const maxStart = Math.max(0, str.length - cols + 1);
+  if (editor.caret < editor.scroll) editor.scroll = editor.caret;
+  else if (editor.caret > editor.scroll + cols - 1) editor.scroll = editor.caret - cols + 1;
+  editor.scroll = clamp(editor.scroll, 0, maxStart);
+}
+function drawFieldText(g, str, x, y, cols, focused, p) {
+  str = str || '';
+  if (focused) {
+    syncEditorScroll(str, cols);
+    const vis = str.slice(editor.scroll, editor.scroll + cols);
+    text(g, vis, x, y, p.bright, 1);
+    drawCaret(g, x + (editor.caret - editor.scroll) * 6, y, p);
+    if (editor.scroll > 0) text(g, '<', x - 6, y, p.dim, 1);
+    if (editor.scroll + cols < str.length) text(g, '>', x + cols * 6 - 2, y, p.dim, 1);
+  } else if (str.length > cols) {
+    text(g, str.slice(0, cols - 1), x, y, p.main, 1);
+    text(g, '>', x + (cols - 1) * 6, y, p.dim, 1);
+  } else {
+    text(g, str, x, y, p.main, 1);
+  }
+}
 function paramButtons(prm) {
   return { minus: prm.valueX - prm.valW / 2 - 9, plus: prm.valueX + prm.valW / 2 + 1 };
 }
@@ -1030,9 +1069,8 @@ function drawP1(t) {
   // axiom
   const axFocus = editor.field === 'axiom';
   text(g, 'AXIOM', 4, 13, axFocus ? p.bright : p.dim, 1);
-  text(g, program.axiom || '', 40, 13, axFocus ? p.bright : p.main, 1);
-  if (axFocus) drawCaret(g, 40 + editor.caret * 6, 13, p);
-  g.fillStyle = p.dim; g.fillRect(4, 21, 168, 1);
+  drawFieldText(g, program.axiom, EDIT_LAYOUT.axiom.valueX, 13, EDIT_LAYOUT.axiom.cols, axFocus, p);
+  g.fillStyle = p.dim; g.fillRect(4, 22, 168, 1);
 
   // rules
   const keys = ruleList();
@@ -1042,14 +1080,13 @@ function drawP1(t) {
     if (k) {
       const focus = editor.field === 'rule:' + k;
       text(g, k + '=', 4, y, focus ? p.bright : p.dim, 1);
-      text(g, program.rules[k], 24, y, focus ? p.bright : p.main, 1);
-      if (focus) drawCaret(g, 24 + editor.caret * 6, y, p);
+      drawFieldText(g, program.rules[k], EDIT_LAYOUT.ruleValueX, y, EDIT_LAYOUT.ruleCols, focus, p);
     } else if (i === keys.length) {
       // the empty slot
       const focus = editor.field === 'new';
       text(g, '?=', 4, y, focus ? p.bright : p.dim, 1);
       if (focus) drawCaret(g, 4, y, p);
-      text(g, 'NEW', 24, y, p.dim, 1);
+      text(g, focus ? 'TYPE A-Z' : 'NEW', 24, y, p.dim, 1);
     }
   }
 
@@ -1090,7 +1127,7 @@ function drawCaret(g, x, y, p) {
   // An underline, not a block: a block hides the character under it.
   if (Math.sin(now() * 6) > -.2) {
     g.fillStyle = p.bright;
-    g.fillRect(Math.round(x), Math.round(y) + 8, 5, 1);
+    g.fillRect(Math.round(x), Math.round(y) + 7, 5, 1);
   }
 }
 
@@ -1367,16 +1404,15 @@ const FREE_HINT = '1-6 PRESETS  ENTER EXECUTE  ? HELP  R REDRAW';
 
 function currentLesson() { return LESSONS[ui.lesson] || null; }
 function currentHint() {
-  if (ui.stage === 'free') return FREE_HINT;
+  const esc = (ui.appsLive && (ui.focus !== null || camera.zoom > 1.05)) ? '  ESC ROOM' : '';
+  if (ui.stage === 'free') return FREE_HINT + esc;
   const l = currentLesson();
   if (!l) return '';
   if (!run.active && ui.passed[ui.lesson]) {
-    return run.done && run.str
-      ? 'SCROLL WHEEL   L LECTURE'
-      : 'EXERCISE DONE   L LECTURE';
+    return 'EXERCISE DONE' + (run.done && run.str && p3MaxScroll() > 0 ? '  SCROLL' : '') + esc + '  L LECTURE';
   }
-  if (run.done && run.str) return 'SCROLL THE STRING   L LECTURE';
-  return l.task + '   L LECTURE';
+  if (run.done && run.str && p3MaxScroll() > 0) return 'SCROLL STRING' + esc + '  L LECTURE';
+  return l.task + esc + '  L LECTURE';
 }
 
 /* ---- cards ---------------------------------------------------------------
@@ -1389,7 +1425,7 @@ function showCard(title, body, color, buttons, opts) {
   ui.card = {
     title, body, color: color || '#3dff88',
     buttons: list,
-    enter: opts && typeof opts.enter === 'number' ? opts.enter : -1
+    onClose: opts && opts.onClose ? opts.onClose : null
   };
   ui.cardHover = -1;
   sClick();
@@ -1476,7 +1512,7 @@ function resetMonitors() {
 const SESSION_KEY = 'lsys-primer-v3';
 let saveTimer = 0;
 function saveSession() {
-  if (ui.stage === 'intro') return;
+  if (ui.stage === 'intro' || ui.stage === 'introDone' || ui.lesson < 0) return;
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify({
       v: 3,
@@ -1527,7 +1563,7 @@ function onRunComplete() {
       'THAT WAS AN L-SYSTEM: A STRING REWRITTEN BY RULES, THEN WALKED LIKE A PEN.\n' +
       'SIX GENERATIONS TURNED A SINGLE LETTER INTO A TREE.\n' +
       'NOW LET US TAKE IT APART.',
-      '#ffb648', [{ label: 'CONTINUE', fn: () => startLesson(0) }], 1.6);
+      '#ffb648', [{ label: 'CONTINUE', fn: () => startLesson(0) }], 1.6, { onClose: () => startLesson(0) });
     return;
   }
   if (ui.stage !== 'play') return;
@@ -1753,20 +1789,21 @@ function monitorFrameAt(world) {
 }
 
 function hitP1(local) {
-  if (local.y >= 11 && local.y < 20) return 'axiom';
+  if (lodActive()) return null;
+  if (local.y >= 12 && local.y < 21) return 'axiom';
   const keys = ruleList();
   for (let i = 0; i < EDIT_LAYOUT.rulesMax; i++) {
     const y = EDIT_LAYOUT.ruleY(i);
-    if (local.y >= y - 2 && local.y < y + 8) {
+    if (local.y >= y - 1 && local.y < y + 7) {
       if (i < keys.length) return 'rule:' + keys[i];
       if (i === keys.length) return 'new';
     }
   }
   for (const prm of EDIT_LAYOUT.params) {
-    if (local.y >= prm.y - 2 && local.y <= prm.y + 9) {
+    if (local.y >= prm.y - 1 && local.y <= prm.y + 7) {
       const bt = paramButtons(prm);
-      if (local.x >= bt.minus - 2 && local.x <= bt.minus + 9) return prm.key + '-';
-      if (local.x >= bt.plus - 2 && local.x <= bt.plus + 9) return prm.key + '+';
+      if (local.x >= bt.minus && local.x <= bt.minus + 8) return prm.key + '-';
+      if (local.x >= bt.plus && local.x <= bt.plus + 8) return prm.key + '+';
     }
   }
   if (inRect(EDIT_LAYOUT.execute, local)) return 'execute';
@@ -1774,7 +1811,8 @@ function hitP1(local) {
   return null;
 }
 function hitP3(local) {
-  if (lodActive() || run.active || (run.done && run.str)) return null;
+  if (run.active || (run.done && run.str)) return null;
+  if (lodActive()) return !ui.appsLive ? 'execute' : null;
   return inRect(p3ButtonRect(), local) ? 'execute' : null;
 }
 function hitP4() { return null; }
@@ -1799,15 +1837,15 @@ function updateHover(world) {
     return;
   }
   const frameId = monitorFrameAt(world);
-  if (frameId) { ui.hover = 'monitor'; return; }
+  if (frameId && (ui.appsLive || frameId === 'p3')) { ui.hover = 'monitor'; return; }
   const id = monitorAt(world);
   if (!id) return;
   if (!ui.appsLive && id !== 'p3') return;   // nothing to press on the side screens yet
-  ui.hover = 'monitor';
-  if (ui.focus !== id) return;
   const local = screenLocal(MONITORS[id], world);
   if (id === 'p1') editor.hover = hitP1(local);
   else if (id === 'p3') editor.hover = hitP3(local) === 'execute' ? 'grow' : null;
+  if (id === 'p4' && ui.focus === 'p4') return;
+  ui.hover = 'monitor';
 }
 
 function handleCardClick(p) {
@@ -1827,23 +1865,26 @@ function handlePointerDown(world, screenPt) {
   if (ui.card) { ui.mouse.drag.mode = 'none'; handleCardClick(screenPt); return; }
   if (ui.stage === 'play' && ui.lessonRect && inRect(ui.lessonRect, screenPt) &&
       ui.lesson >= 0 && ui.lesson < LESSONS.length) {
+    ui.mouse.drag.mode = 'none';
     openLessonCard(ui.lesson); return;
   }
   const inv = inventoryAt(screenPt);
   if (inv) {
     ui.mouse.drag.mode = 'none';
     bringToFront(inv);
+    if (inv !== 'p1') editor.field = null;
     if (ui.focus !== inv) { ui.focus = inv; camera.focus(inv); sClick(); }
     return;
   }
   const frameId = monitorFrameAt(world);
   if (frameId) {
+    if (!ui.appsLive && frameId !== 'p3') { ui.mouse.drag.mode = 'none'; return; }
     initAudio();
     bringToFront(frameId);
     // The growing plant is cached in world coordinates anchored to P3's
     // position at EXECUTE. Moving the monitor mid-run would tear it, so P3
     // holds still until the growth finishes.
-    if (frameId === 'p3' && run.active) return;
+    if (frameId === 'p3' && run.active) { ui.mouse.drag.mode = 'none'; return; }
     ui.mouse.drag.mode = 'monitor';
     ui.mouse.drag.id = frameId;
     ui.mouse.drag.px = screenPt.x;
@@ -1859,19 +1900,22 @@ function handlePointerDown(world, screenPt) {
     initAudio();
     bringToFront(id);
     const local = screenLocal(MONITORS[id], world);
-    // A control under the pointer acts on the first click; bare glass only
-    // brings the monitor into focus.
-    const control = id === 'p1' ? hitP1(local) : hitP3(local);
+    // A legible control under the pointer acts immediately without re-framing;
+    // bare glass (or an LOD screen) brings the monitor into focus.
+    const control = id === 'p1' ? hitP1(local) : id === 'p3' ? hitP3(local) : null;
     if (control) {
-      if (ui.focus !== id) { ui.focus = id; camera.focus(id); }
+      if (id !== 'p1') editor.field = null;
+      ui.focus = id;
       if (id === 'p1') handleP1(local);
       else if (control === 'execute') execute();
       return;
     }
+    if (id !== 'p1') editor.field = null;
     if (ui.focus !== id) { ui.focus = id; camera.focus(id); sClick(); return; }
     if (id === 'p1') handleP1(local);
     return;
   }
+  editor.field = null;
 }
 
 function handleP1(local) {
@@ -1885,18 +1929,26 @@ function handleP1(local) {
     return;
   }
   if (hit === 'axiom') {
+    const base = editor.field === 'axiom' ? editor.scroll : 0;
     editor.field = 'axiom';
-    editor.caret = clamp(Math.round((local.x - EDIT_LAYOUT.axiom.valueX) / 6), 0, program.axiom.length);
+    editor.scroll = base;
+    editor.caret = clamp(base + Math.round((local.x - EDIT_LAYOUT.axiom.valueX) / 6), 0, program.axiom.length);
+    syncEditorScroll(program.axiom, EDIT_LAYOUT.axiom.cols);
     sClick(); return;
   }
   if (hit === 'new') {
     editor.field = 'new';
+    editor.scroll = 0;
     sClick(); return;
   }
   if (hit.startsWith('rule:')) {
     const k = hit.slice(5);
+    const same = editor.field === 'rule:' + k;
+    const base = same ? editor.scroll : 0;
     editor.field = 'rule:' + k;
-    editor.caret = clamp(Math.round((local.x - EDIT_LAYOUT.ruleValueX) / 6), 0, program.rules[k].length);
+    editor.scroll = base;
+    editor.caret = clamp(base + Math.round((local.x - EDIT_LAYOUT.ruleValueX) / 6), 0, program.rules[k].length);
+    syncEditorScroll(program.rules[k], EDIT_LAYOUT.ruleCols);
     sClick(); return;
   }
   const dir = hit.slice(-1), key = hit.slice(0, -1);
@@ -1952,7 +2004,9 @@ function editorKey(ev) {
     } else if (!isAxiom && value.length === 0) {
       delete program.rules[key];
       e.field = null;
+      e.scroll = 0;
       traceCache.key = '';
+      invalidate();
     }
     return true;
   }
@@ -1983,8 +2037,10 @@ function cycleField(dir) {
   const cur = fields.indexOf(editor.field);
   const next = fields[(cur + dir + fields.length) % fields.length];
   editor.field = next;
+  editor.scroll = 0;
   const v = next === 'axiom' ? program.axiom : program.rules[next.slice(5)];
   editor.caret = dir > 0 ? 0 : v.length;
+  syncEditorScroll(v, fieldCols(next));
 }
 
 /* ---- global input wiring ------------------------------------------------- */
@@ -2026,16 +2082,15 @@ window.addEventListener('pointermove', ev => {
   const p = toCanvas(ev);
   const d = ui.mouse.drag;
   const dx = p.x - d.x, dy = p.y - d.y;
-  if (Math.abs(dx) + Math.abs(dy) > 3) {
-    d.moved = true;
-    if (d.mode === 'monitor') {
-      moveMonitor(MONITORS[d.id], (p.x - d.px) / d.zoom, (p.y - d.py) / d.zoom);
-      d.px = p.x; d.py = p.y;
-    } else if (d.mode === 'camera') {
-      camera.panBy(dx, dy);
-    }
-    d.x = p.x; d.y = p.y;
+  if (!d.moved && Math.abs(dx) + Math.abs(dy) <= 3) return;
+  d.moved = true;
+  if (d.mode === 'monitor') {
+    moveMonitor(MONITORS[d.id], (p.x - d.px) / d.zoom, (p.y - d.py) / d.zoom);
+    d.px = p.x; d.py = p.y;
+  } else if (d.mode === 'camera') {
+    camera.panBy(dx, dy);
   }
+  d.x = p.x; d.y = p.y;
 });
 canvasEl.addEventListener('wheel', ev => {
   ev.preventDefault();
@@ -2071,12 +2126,12 @@ window.addEventListener('keydown', ev => {
       location.reload();
       return;
     }
-    if (ui.stage === 'intro') beginIntro(); else resetRun();
+    if (ui.stage === 'intro' || ui.stage === 'introDone') beginIntro(); else resetRun();
     return;
   }
   if (ev.key === 'Escape') {
     if (editor.field) { editor.field = null; return; }
-    if (ui.stage === 'free') { ui.focus = null; camera.overview(); }
+    if (ui.appsLive) { ui.focus = null; camera.overview(); }
     return;
   }
   if ((ev.key === 'l' || ev.key === 'L') && ui.stage === 'play' && ui.lesson >= 0 && ui.lesson < LESSONS.length) {
