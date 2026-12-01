@@ -1,10 +1,9 @@
 # L-System Primer
 
-A three-monitor teaching machine for Lindenmayer systems, in a dark room.
+An interactive primer on Lindenmayer systems, set in a dark room.
 Plain HTML, CSS and JavaScript; no build step, no dependencies.
 
-    python3 -m http.server 4173
-    open http://127.0.0.1:4173/primer.html
+Open `primer.html` directly in a browser; no server is required.
 
 ## Files
 
@@ -23,7 +22,7 @@ summary instead of pretending to be legible.
 
 ## The machine
 
-Three monitors, three jobs:
+Each monitor has one job:
 
 * **GRAMMAR** - axiom, rule list, the five interpreter parameters
   (ANGLE, ITER, STEP, GLOW, TAPER) and the room's only EXECUTE. Click the axiom
@@ -41,9 +40,6 @@ Three monitors, three jobs:
   footer. `<` / `>` or the arrow keys step through every generation; the wheel
   scrolls long strings. The final generation says so and points at EXECUTE.
 
-Screens are named by job, not by model number. The green, amber and white
-phosphor tints are period detail; there is no P2.
-
 Before the first lesson, RESULT and TRACE show arrows pointing at GRAMMAR, whose
 screen holds the axiom and one big EXECUTE. The first run is the surprise and
 the only performance with a camera: it lands on RESULT and shows the string being
@@ -55,8 +51,8 @@ the RESULT screen carries the plant that grows from its top.
 
 ## The language
 
-Deliberately the standard D0L turtle, i.e. the smallest vocabulary that covers
-the textbook examples:
+The standard D0L turtle: the smallest vocabulary that covers the textbook
+examples:
 
 | symbol | action |
 | ------ | ------ |
@@ -117,7 +113,7 @@ The program, current lesson and exercise marks are saved in
 | `1`–`6` | free play presets: tree, koch, sierpinski, hilbert, dragon, bush |
 | `M` | mute |
 | `Esc` | leave the editor field, or return to the room overview |
-| wheel | zoom at the pointer; over a final RESULT string, scroll it |
+| wheel | zoom at the pointer; over a final RESULT string or TRACE, scroll it |
 
 ## Extending
 
@@ -135,7 +131,7 @@ Debug hook: `window.__P` exposes camera, run state, program, monitors and
 
 ## Known limits
 
-* The grammar alphabet is the fixed turtle above; per-symbol actions were
-  deliberately left out. The renderer vocabulary is the one in the reference card.
+* The grammar alphabet is the fixed turtle above; per-symbol actions are not
+  supported. The renderer vocabulary is the one in the reference card.
 * Rule strings are capped at 40 characters, expansions at 160k symbols.
 * Free play presets (`1`–`6`) are keyboard-driven; press `L` or click `FREE PLAY` in the top bar to reopen the list.
