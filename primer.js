@@ -1823,13 +1823,18 @@ function updateHover(world) {
   editor.hover = null;
   ui.hoverLesson = false;
   if (ui.card) {
-    ui.hover = 'card';
     const p = { x: ui.mouse.x, y: ui.mouse.y };
-    const rects = cardButtonRects(ui.card, cardMetrics(ui.card));
+    // Over the card itself only its buttons are live; the rest is inert.
+    if (inRect(cardMetrics(ui.card), p)) {
+      const rects = cardButtonRects(ui.card, cardMetrics(ui.card));
+      ui.cardHover = -1;
+      for (let i = 0; i < rects.length; i++) if (inRect(rects[i], p)) ui.cardHover = i;
+      ui.hover = ui.cardHover >= 0 ? 'card' : null;
+      return;
+    }
     ui.cardHover = -1;
-    for (let i = 0; i < rects.length; i++) if (inRect(rects[i], p)) ui.cardHover = i;
-    ui.hover = ui.cardHover >= 0 ? 'card' : null;
-    return;
+    // Outside the card the room still receives clicks, so it must also show
+    // the hand over anything clickable: lesson label, monitors, controls.
   }
   if (ui.lessonRect && inRect(ui.lessonRect, { x: ui.mouse.x, y: ui.mouse.y }) &&
       (ui.stage === 'free' || (ui.stage === 'play' && ui.lesson >= 0))) {
