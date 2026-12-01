@@ -208,108 +208,6 @@ const FONT_SRC = {
 const FONT = {};
 for (const [ch, rows] of Object.entries(FONT_SRC)) FONT[ch] = rows.split('/').map(r => r.split('').map(c => c === '1'));
 
-// 3x5 bitmap font for lecture cards. Half the pitch of the screen font, so a
-// card covers much less of the room; the monitors keep the 5x7 face.
-const FONT3_SRC = {
-  'A': '010/101/111/101/101',
-  'B': '110/101/110/101/110',
-  'C': '011/100/100/100/011',
-  'D': '110/101/101/101/110',
-  'E': '111/100/110/100/111',
-  'F': '111/100/110/100/100',
-  'G': '011/100/101/101/011',
-  'H': '101/101/111/101/101',
-  'I': '111/010/010/010/111',
-  'J': '001/001/001/101/010',
-  'K': '101/101/110/101/101',
-  'L': '100/100/100/100/111',
-  'M': '101/111/111/101/101',
-  'N': '110/101/101/101/101',
-  'O': '010/101/101/101/010',
-  'P': '110/101/110/100/100',
-  'Q': '010/101/101/110/011',
-  'R': '110/101/110/101/101',
-  'S': '011/100/010/001/110',
-  'T': '111/010/010/010/010',
-  'U': '101/101/101/101/111',
-  'V': '101/101/101/101/010',
-  'W': '101/101/111/111/101',
-  'X': '101/101/010/101/101',
-  'Y': '101/101/010/010/010',
-  'Z': '111/001/010/100/111',
-  '0': '111/101/101/101/111',
-  '1': '010/110/010/010/111',
-  '2': '110/001/010/100/111',
-  '3': '111/001/011/001/111',
-  '4': '101/101/111/001/001',
-  '5': '111/100/110/001/110',
-  '6': '011/100/111/101/111',
-  '7': '111/001/010/010/010',
-  '8': '111/101/111/101/111',
-  '9': '111/101/111/001/110',
-  '.': '000/000/000/000/010',
-  ',': '000/000/000/010/100',
-  ':': '000/010/000/010/000',
-  ';': '000/010/000/010/100',
-  '!': '010/010/010/000/010',
-  '?': '110/001/010/000/010',
-  '-': '000/000/111/000/000',
-  "'": '010/010/000/000/000',
-  '"': '101/101/000/000/000',
-  '/': '001/001/010/100/100',
-  '(': '001/010/010/010/001',
-  ')': '100/010/010/010/100',
-  '+': '000/010/111/010/000',
-  '=': '000/111/000/111/000',
-  '[': '011/010/010/010/011',
-  ']': '110/010/010/010/110',
-  '<': '001/010/100/010/001',
-  '>': '100/010/001/010/100',
-  ' ': '000/000/000/000/000'
-};
-const FONT3 = {};
-for (const [ch, rows] of Object.entries(FONT3_SRC)) FONT3[ch] = rows.split('/').map(r => r.split('').map(c => c === '1'));
-
-function textWidth3(s) {
-  const n = String(s).length;
-  return n ? n * 4 - 1 : 0;
-}
-function text3(g, s, x, y, color = '#dcebe2', align = 'left', alpha = 1) {
-  s = String(s).toUpperCase();
-  if (!s.length) return;
-  let ox = Math.round(x);
-  if (align === 'center') ox = Math.round(x - textWidth3(s) / 2);
-  else if (align === 'right') ox = Math.round(x - textWidth3(s));
-  const oy = Math.round(y);
-  const m = g.getTransform();
-  const path = new Path2D();
-  for (let i = 0; i < s.length; i++) {
-    const rows = FONT3[s[i]] || FONT3['?'];
-    for (let r = 0; r < 5; r++) {
-      const row = rows[r];
-      let c = 0;
-      while (c < 3) {
-        if (!row[c]) { c++; continue; }
-        let c2 = c;
-        while (c2 + 1 < 3 && row[c2 + 1]) c2++;
-        const dx = Math.round(m.a * (ox + c) + m.e);
-        const dx2 = Math.round(m.a * (ox + (c2 + 1)) + m.e);
-        const dy = Math.round(m.d * (oy + r) + m.f);
-        const dy2 = Math.round(m.d * (oy + (r + 1)) + m.f);
-        path.rect(dx, dy, Math.max(1, dx2 - dx), Math.max(1, dy2 - dy));
-        c = c2 + 1;
-      }
-    }
-    ox += 4;
-  }
-  g.save();
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.globalAlpha = alpha;
-  g.fillStyle = color;
-  g.fill(path);
-  g.restore();
-}
-
 function textWidth(s, scale = 1) {
   const n = String(s).length;
   return n ? n * 6 * scale - scale : 0;
@@ -1829,12 +1727,28 @@ function drawEmergence(t) {
 function cardLines(c) {
   return String(c.body).split('\n');
 }
+function drawRichLine(g, line, x, y, base, hot) {
+  let px = x, on = false;
+  const dark = '#04160c';
+  for (const ch of line) {
+    if (ch === '~') { on = !on; continue; }
+    if (on) {
+      g.fillStyle = hot;
+      g.fillRect(px - 1, y - 1, 7, 9);
+      text(g, ch, px, y, dark, 1);
+    } else {
+      text(g, ch, px, y, base, 1);
+    }
+    px += 6;
+  }
+}
+
 function cardMetrics(c) {
   const lines = cardLines(c);
   let bw = textWidth(c.title || '');
-  for (const ln of lines) bw = Math.max(bw, textWidth3(String(ln).replace(/~/g, '')));
+  for (const ln of lines) bw = Math.max(bw, textWidth(String(ln).replace(/~/g, '')));
   const w = clamp(bw + 28, 260, 470);
-  const h = 27 + lines.length * 8 + 20;
+  const h = 27 + lines.length * 10 + 20;
   return { lines, w, h, x: 14, y: H - h - 14 };
 }
 function cardButtonRects(c, met) {
@@ -1842,27 +1756,12 @@ function cardButtonRects(c, met) {
   let x = met.x + met.w - 14;
   for (let i = c.buttons.length - 1; i >= 0; i--) {
     const b = c.buttons[i];
-    const bw = textWidth3(b.label) + 12;
+    const bw = textWidth(b.label) + 14;
     x -= bw;
-    rects[i] = { x, y: met.y + met.h - 21, w: bw, h: 12 };
+    rects[i] = { x, y: met.y + met.h - 22, w: bw, h: 14 };
     x -= 6;
   }
   return rects;
-}
-function drawRichLine3(g, line, x, y, base, hot) {
-  let px = x, on = false;
-  const dark = '#04160c';
-  for (const ch of line) {
-    if (ch === '~') { on = !on; continue; }
-    if (on) {
-      g.fillStyle = hot;
-      g.fillRect(px - 1, y - 1, 5, 7);
-      text3(g, ch, px, y, dark);
-    } else {
-      text3(g, ch, px, y, base);
-    }
-    px += 4;
-  }
 }
 function drawCard(t) {
   const c = ui.card;
@@ -1884,7 +1783,7 @@ function drawCard(t) {
   ctx.fillRect(x + 1, y + 1, w - 2, 1);
   ctx.globalAlpha = 1;
   text(ctx, c.title, x + pad, y + 9, c.color, 1);
-  lines.forEach((ln, i) => drawRichLine3(ctx, ln, x + pad, y + 22 + i * 8, '#dcebe2', c.color));
+  lines.forEach((ln, i) => drawRichLine(ctx, ln, x + pad, y + 24 + i * 10, '#dcebe2', c.color));
   const rects = cardButtonRects(c, met);
   c.buttons.forEach((b, i) => {
     const r = rects[i];
@@ -1897,7 +1796,7 @@ function drawCard(t) {
       ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
       ctx.globalAlpha = 1;
     }
-    text3(ctx, b.label, r.x + 6, r.y + 4, hot ? c.color : '#a8c0b2');
+    text(ctx, b.label, r.x + 7, r.y + 4, hot ? c.color : '#a8c0b2', 1);
   });
   ctx.restore();
 }
