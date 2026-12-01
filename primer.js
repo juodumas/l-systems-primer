@@ -1082,8 +1082,7 @@ function drawP1(t) {
 
   // key legend in the dead space, only when no rules yet fill it
   if (keys.length === 0) {
-    text(g, 'ENTER RUNS', 6, 44, p.dim, 1);
-    text(g, 'TAB NEXT FIELD', 6, 54, p.dim, 1);
+    text(g, 'ENTER RUNS  TAB NEXT FIELD', 6, 44, p.dim, 1);
   }
 
   // parameters
@@ -1316,8 +1315,8 @@ const LESSONS = [
     focus: 'p1',
     body: 'A SYMBOL IS ONE CHARACTER IN THE STRING.\n' +
           '~F~ TELLS THE PEN TO STEP FORWARD AND DRAW A LINE.\n' +
-          'THE AXIOM ON P1 IS THE STARTING STRING. HERE IT IS JUST ~F~.\n' +
-          'P3 WALKS EACH SYMBOL AS THE PEN DRAWS; P4 RECORDS IT AS ~S0~.\n' +
+          'THE AXIOM ON THE ~GRAMMAR~ SCREEN IS THE STARTING STRING. HERE IT IS JUST ~F~.\n' +
+          '~GROWTH~ WALKS EACH SYMBOL AS THE PEN DRAWS; ~TRACE~ RECORDS IT AS ~S0~.\n' +
           'THIS IS ALL A LINE IS.',
     task: 'PRESS EXECUTE',
     check: () => true
@@ -1339,7 +1338,7 @@ const LESSONS = [
     focus: 'p1',
     body: 'A RULE REPLACES ONE SYMBOL WITH A STRING.\n' +
           'EACH ITERATION REWRITES EVERY SYMBOL ONCE, ALL AT THE SAME TIME.\n' +
-          'P4 SHOWS EACH STEP FROM THE AXIOM ~S0~ THROUGH ~S1~, ~S2~, ~S3~.\n' +
+          '~TRACE~ SHOWS EACH STEP FROM THE AXIOM ~S0~ THROUGH ~S1~, ~S2~, ~S3~.\n' +
           '~F -> F+F--F+F~ REPLACES EACH STRAIGHT EDGE WITH A SPIKED EDGE.\n' +
           'RAISING ITER REPEATS THAT DETAIL AT SMALLER SCALES.',
     task: 'RAISE ITER TO 3+, THEN EXECUTE',
@@ -1365,7 +1364,7 @@ const LESSONS = [
           '~X~ DRAWS NOTHING; IT EXISTS ONLY TO BE REWRITTEN AS A BUD.\n' +
           '~F~ DRAWS WOOD; ~X~ GROWS NEW TIPS.\n' +
           'THE TREE GROWS BUDS, BUT ITS STEMS STAY ONE STEP LONG.\n' +
-          'CLICK ~?=~ ON P1 TO ADD ~F=FF~ SO EVERY STEM DOUBLES EACH ITERATION.',
+          'CLICK ~?=~ ON ~GRAMMAR~ TO ADD ~F=FF~ SO EVERY STEM DOUBLES EACH ITERATION.',
     task: 'ADD RULE F=FF VIA ?=, THEN EXECUTE',
     check: p => p.rules.F === 'FF'
   },
@@ -1377,7 +1376,7 @@ const LESSONS = [
           'IT CHANGES HOW THE STRING IS DRAWN, NOT THE STRING ITSELF.\n' +
           '~1.00~ KEEPS ALL BRANCHES EQUAL; ~0.80~ TAPERS EACH LEVEL BY A FIFTH.\n' +
           'SAME STRING, DIFFERENT PLANT.\n' +
-          '~LIVE~ ON P1 PREVIEWS EVERY EDIT IMMEDIATELY; ~EXECUTE~ COMPLETES THE RUN.',
+          '~LIVE~ ON ~GRAMMAR~ PREVIEWS EVERY EDIT IMMEDIATELY; ~EXECUTE~ COMPLETES THE RUN.',
     task: 'TURN ON LIVE, SET TAPER <= 0.85, EXECUTE',
     check: p => p.taper <= .85
   }
@@ -1451,6 +1450,7 @@ function openLessonCard(i) {
     ? { label: 'NEXT >', fn: () => startLesson(i + 1) }
     : { label: 'FREE PLAY >', fn: () => startFree() });
   buttons.push({ label: 'CLOSE', fn: null });
+  buttons.push({ label: 'EXECUTE', fn: () => { dismissCard(); execute(); } });
   const taskLine = '\n\n~TASK:~ ' + l.task;
   const done = ui.passed[i] ? '\nEXERCISE DONE.' : '';
   showCard(l.title, l.body + taskLine + done, MONITORS[l.focus].phos.main, buttons);
@@ -1458,7 +1458,7 @@ function openLessonCard(i) {
 function openFreeCard() {
   showCard('FREE PLAY',
     'PRESETS:  1 TREE  2 KOCH  3 SIERPINSKI  4 HILBERT  5 DRAGON  6 BUSH\n\n' +
-    'RECIPES TO BUILD ON P1:\n' +
+    'RECIPES TO BUILD ON ~GRAMMAR~:\n' +
     '~F -> F+F--F+F~     EDGE FRACTAL (BALANCED TURNS REPLACE EACH SIDE)\n' +
     '~F -> F[+F]F[-F]F~  BUSH (PAIRED BRACKETS GROW SYMMETRIC SHOOTS)\n' +
     '~X -> F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n\n' +
