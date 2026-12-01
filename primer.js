@@ -44,9 +44,9 @@ const PHOS = {
 };
 
 const MONITORS = {
-  p1: { phos: PHOS.p1, screen: { x: 40,  y: 712, w: 176, h: 112 }, bezel: 18, footY: FLOOR_Y },
-  p3: { phos: PHOS.p3, screen: { x: 272, y: 686, w: 196, h: 128 }, bezel: 20, footY: FLOOR_Y },
-  p4: { phos: PHOS.p4, screen: { x: 520, y: 712, w: 176, h: 112 }, bezel: 18, footY: FLOOR_Y }
+  p1: { phos: PHOS.p1, screen: { x: 40,  y: 712, w: 176, h: 112 }, bezel: 18 },
+  p3: { phos: PHOS.p3, screen: { x: 272, y: 686, w: 196, h: 128 }, bezel: 20 },
+  p4: { phos: PHOS.p4, screen: { x: 520, y: 712, w: 176, h: 112 }, bezel: 18 }
 };
 for (const m of Object.values(MONITORS)) {
   m.cx = m.screen.x + m.screen.w / 2;
@@ -210,7 +210,8 @@ const FONT = {};
 for (const [ch, rows] of Object.entries(FONT_SRC)) FONT[ch] = rows.split('/').map(r => r.split('').map(c => c === '1'));
 
 function textWidth(s, scale = 1) {
-  return String(s).length * 6 * scale - scale;
+  const n = String(s).length;
+  return n ? n * 6 * scale - scale : 0;
 }
 function text(g, s, x, y, color = '#c8ffdd', scale = 1, align = 'left', alpha = 1) {
   s = String(s).toUpperCase();
@@ -247,33 +248,19 @@ function text(g, s, x, y, color = '#c8ffdd', scale = 1, align = 'left', alpha = 
   g.fill(path);
   g.restore();
 }
-function wrap(s, cols) {
-  const words = String(s).split(' ');
-  const lines = [];
-  let line = '';
-  for (const w of words) {
-    if ((line + ' ' + w).trim().length > cols && line) { lines.push(line.trim()); line = w; }
-    else line += ' ' + w;
-  }
-  if (line.trim()) lines.push(line.trim());
-  return lines;
-}
-
 /* ---------------------------------------------------------------------------
    3. UTIL
    --------------------------------------------------------------------------- */
 const TAU = Math.PI * 2;
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
-const smooth = t => { t = clamp(t); return t * t * (3 - 2 * t); };
-const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
 const easeInOut = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 const now = () => performance.now() / 1000;
 
 /* ---------------------------------------------------------------------------
    4. AUDIO  (procedural, created on first gesture)
    --------------------------------------------------------------------------- */
-let ac = null, master = null, muted = false, noiseBuf = null, hum = null;
+let ac = null, master = null, muted = false, noiseBuf = null;
 function initAudio() {
   if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -297,7 +284,6 @@ function initAudio() {
   const nf = ac.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 1800; nf.Q.value = .5;
   const ng = ac.createGain(); ng.gain.value = .006;
   ns.connect(nf); nf.connect(ng); ng.connect(master); ns.start();
-  hum = g;
 }
 function tone(t0, dur, f0, f1, gain, type = 'sine') {
   if (!ac) return;
@@ -481,14 +467,16 @@ function makeLayer() {
 const plantBase = makeLayer();
 const plantGlow = makeLayer();
 
+function clearLayer(layer) {
+  const g = layer.g;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, layer.c.width, layer.c.height);
+  g.restore();
+}
 function clearPlant() {
-  for (const layer of [plantBase, plantGlow]) {
-    const g = layer.g;
-    g.save();
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, layer.c.width, layer.c.height);
-    g.restore();
-  }
+  clearLayer(plantBase);
+  clearLayer(plantGlow);
 }
 
 function drawSegment(layer, s, color, width, alpha) {
@@ -516,7 +504,7 @@ function fadeGlow(dt) {
    Run state
    --------------------------------------------------------------------------- */
 const run = {
-  active: false, done: false, error: '',
+  active: false, done: false, error: '', liveLimit: false,
   str: '', total: 0, t0: 0, dur: 1, p: 0,
   placed: null, drawnIdx: -1, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
   executions: 0, doneAt: 0, glowDirty: false,
@@ -534,6 +522,7 @@ function plantShift() {
 // kept until the program changes, then the screen goes back to EXECUTE.
 function invalidate() {
   run.error = '';
+  run.liveLimit = false;
   run.active = false;
   run.done = false;
   run.last = null;
@@ -552,8 +541,10 @@ function invalidate() {
 // It never counts as an execution, so it cannot complete a lesson.
 function renderInstant() {
   if (run.active) return false;
+  run.liveLimit = false;
   const ex = expanded();
-  if (ex.big || ex.str.length > 20000) return false;
+  if (ex.big) return false;
+  if (ex.str.length > 20000) { run.liveLimit = true; return false; }
   const geo = LSYS.turtle(ex.str, program.angle, program.taper);
   if (!geo.drew) return false;
   clearPlant();
@@ -585,6 +576,7 @@ function expanded() {
 function runSeconds() {
   const e = expanded();
   if (e.big) return null;
+  if (program.step === 0) return .12;
   return clamp(e.str.length * program.step / 1000, .25, 12);
 }
 
@@ -592,7 +584,7 @@ function execute() {
   initAudio();
   sExecute();
   clearPlant();
-  run.active = false; run.done = false; run.error = '';
+  run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
   run.drawnIdx = -1; run.p = 0;
   run.str = ''; run.total = 0; run.placed = null; run.scroll = 0; run.wrap = null;
   run.origin = p3Origin();
@@ -672,7 +664,10 @@ function updateRun(dt) {
   }
   if (run.glowDirty) {
     fadeGlow(dt);
-    if (!run.active && run.done && now() - run.doneAt > program.glow * 3 + 1) run.glowDirty = false;
+    if (!run.active && run.done && now() - run.doneAt > program.glow * 3 + 1) {
+      clearLayer(plantGlow);
+      run.glowDirty = false;
+    }
   }
 }
 
@@ -931,10 +926,10 @@ function drawMonitorBody(m, power, t) {
   ctx.globalAlpha = 1;
 
   // chin label
+  const chin = p.name + ' ' + p.role;
   ctx.fillStyle = 'rgba(0,0,0,.28)';
-  ctx.fillRect(x + 10, y + h - 13, 34, 6);
-  ctx.fillStyle = p.dim;
-  text(ctx, p.name + ' ' + p.role, x + 12, y + h - 12, p.dim, 1);
+  ctx.fillRect(x + 10, y + h - 13, textWidth(chin) + 4, 9);
+  text(ctx, chin, x + 12, y + h - 12, p.dim, 1);
 }
 
 // Screen-space falloff. Keeps the corners of the room in the dark.
@@ -968,14 +963,6 @@ function drawDust(t) {
     ctx.fillRect(d.x + Math.sin(t * d.sp + d.ph) * 3, d.y - (t * 4 * d.sp) % 40, 1, 1);
   }
   ctx.restore();
-}
-
-function drawRoom(t) {
-  drawBackdrop(t);
-  const power = { p1: screenPower.p1, p3: screenPower.p3, p4: screenPower.p4 };
-  for (const m of Object.values(MONITORS)) drawPool(m, power[m.phos.id]);
-  drawDust(t);
-  for (const id of zorder) drawMonitorBody(MONITORS[id], power[id], t);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1068,8 +1055,9 @@ function drawP1(t) {
   text(g, 'GRAMMAR', 4, 3, p.main, 1);
   const secs = runSeconds();
   const head = run.error ? run.error
+    : run.liveLimit ? 'LIVE LIMIT'
     : (secs === null ? 'BIG' : 'RUN ' + secs.toFixed(1) + 'S');
-  text(g, head, 172, 3, run.error ? p.bright : p.dim, 1, 'right');
+  text(g, head, 172, 3, (run.error || run.liveLimit) ? p.bright : p.dim, 1, 'right');
 
   // axiom
   const axFocus = editor.field === 'axiom';
@@ -1183,12 +1171,12 @@ function drawP3String(g, p, w, h, cursor) {
     }
   }
   // scrollbar
-  const trackY = 112, trackH = 12, trackX = w - 6;
-  g.fillStyle = p.dim;
-  g.fillRect(trackX, trackY, 1, trackH);
   if (max > 0) {
+    const trackY = 17, trackH = 88, trackX = w - 5;
+    g.fillStyle = p.dim;
+    g.fillRect(trackX, trackY, 1, trackH);
     const span = P3_ROWS / lines.length;
-    const thumbH = Math.max(3, Math.round(trackH * span));
+    const thumbH = Math.max(6, Math.round(trackH * span));
     const thumbY = trackY + Math.round((trackH - thumbH) * (run.scroll / max));
     g.fillStyle = p.main;
     g.fillRect(trackX - 1, thumbY, 3, thumbH);
@@ -1289,12 +1277,14 @@ function drawP4(t) {
   let y = 17;
   steps.forEach((s, i) => {
     text(g, 'S' + i, 4, y, p.dim, 1);
-    text(g, short(s, 24), 24, y, i === steps.length - 1 ? p.bright : p.main, 1);
+    text(g, short(s, 24), 24, y, i === program.iter ? p.bright : p.main, 1);
     y += 9;
   });
 
+  const ex = expanded();
+  const symText = ex.big ? 'TOO BIG' : String(ex.str.length);
   g.fillStyle = p.dim; g.fillRect(4, 53, w - 8, 1);
-  text(g, 'SYMBOLS ' + (run.str ? run.str.length : '-'), 4, 58, p.dim, 1);
+  text(g, 'SYMBOLS ' + symText, 4, 58, p.dim, 1);
   g.fillStyle = p.dim; g.fillRect(4, 67, w - 8, 1);
 
   LEGEND.forEach((row, i) => {
@@ -1318,7 +1308,6 @@ const ui = {
   execBase: 0,
   appsLive: false,
   live: false,
-  started: false,
   passed: [],
   cardHover: -1
 };
@@ -1473,6 +1462,16 @@ function openLessonCard(i) {
   const done = ui.passed[i] ? '\n\nEXERCISE DONE.' : '';
   showCard(l.title, l.body + done, MONITORS[l.focus].phos.main, buttons);
 }
+function openFreeCard() {
+  showCard('FREE PLAY',
+    'THE MACHINE IS YOURS.\n' +
+    '1 TREE   2 KOCH   3 SIERPINSKI\n' +
+    '4 HILBERT   5 DRAGON   6 BUSH\n' +
+    'OR WRITE YOUR OWN RULES ON P1.\n' +
+    'DRAG A MONITOR BY ITS BEZEL TO MOVE IT. 0 RESETS LAYOUT.\n' +
+    '? OPENS THE REFERENCE. R CLEARS THE DRAWING WITHOUT LOSING YOUR WORK.',
+    '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
+}
 function startFree() {
   ui.lesson = LESSONS.length;
   ui.stage = 'free';
@@ -1481,14 +1480,7 @@ function startFree() {
   ui.live = false;
   camera.box = null;
   camera.overview();
-  showCard('FREE PLAY',
-    'THE MACHINE IS YOURS.\n' +
-    '1 TREE   2 KOCH   3 SIERPINSKI\n' +
-    '4 HILBERT   5 DRAGON   6 BUSH\n' +
-    'OR WRITE YOUR OWN RULES ON P1.\n' +
-    'DRAG A MONITOR BY ITS BEZEL TO MOVE IT.\n' +
-    '? OPENS THE REFERENCE. R CLEARS THE DRAWING WITHOUT LOSING YOUR WORK.',
-    '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
+  openFreeCard();
   saveSessionSoon();
 }
 
@@ -1581,7 +1573,7 @@ function onRunComplete() {
 
 /* ---- room chrome ---------------------------------------------------------- */
 const INV = {
-  h: 34, w: 102, gap: 108, x0: 6, y: () => H - 34,
+  h: 34, w: 84, gap: 88, x0: 6, y: () => H - 34,
   ids: ['p1', 'p3', 'p4']
 };
 function inventoryAt(pt) {
@@ -1741,8 +1733,6 @@ function drawCard(t) {
     text(ctx, b.label, r.x + 7, r.y + 3, hot ? c.color : '#a8c0b2', 1);
   });
   ctx.restore();
-  ui.cardRects = rects;
-  ui.cardMet = met;
 }
 
 /* ---- cursor -------------------------------------------------------------- */
@@ -1817,8 +1807,6 @@ function hitP3(local) {
   if (lodActive()) return !ui.appsLive ? 'execute' : null;
   return inRect(p3ButtonRect(), local) ? 'execute' : null;
 }
-function hitP4() { return null; }
-
 /* ---- pointer ------------------------------------------------------------- */
 function updateHover(world) {
   ui.hover = null;
@@ -1833,7 +1821,8 @@ function updateHover(world) {
     ui.hover = ui.cardHover >= 0 ? 'card' : null;
     return;
   }
-  if (ui.lessonRect && inRect(ui.lessonRect, { x: ui.mouse.x, y: ui.mouse.y }) && ui.stage === 'play' && ui.lesson >= 0) {
+  if (ui.lessonRect && inRect(ui.lessonRect, { x: ui.mouse.x, y: ui.mouse.y }) &&
+      (ui.stage === 'free' || (ui.stage === 'play' && ui.lesson >= 0))) {
     ui.hoverLesson = true;
     ui.hover = 'lesson';
     return;
@@ -1865,10 +1854,15 @@ function handleCardClick(p) {
 
 function handlePointerDown(world, screenPt) {
   if (ui.card) { ui.mouse.drag.mode = 'none'; handleCardClick(screenPt); return; }
-  if (ui.stage === 'play' && ui.lessonRect && inRect(ui.lessonRect, screenPt) &&
-      ui.lesson >= 0 && ui.lesson < LESSONS.length) {
-    ui.mouse.drag.mode = 'none';
-    openLessonCard(ui.lesson); return;
+  if (ui.lessonRect && inRect(ui.lessonRect, screenPt)) {
+    if (ui.stage === 'free') {
+      ui.mouse.drag.mode = 'none';
+      openFreeCard(); return;
+    }
+    if (ui.stage === 'play' && ui.lesson >= 0 && ui.lesson < LESSONS.length) {
+      ui.mouse.drag.mode = 'none';
+      openLessonCard(ui.lesson); return;
+    }
   }
   const inv = inventoryAt(screenPt);
   if (inv) {
@@ -1926,8 +1920,10 @@ function handleP1(local) {
   if (hit === 'execute') { execute(); return; }
   if (hit === 'live') {
     ui.live = !ui.live;
+    run.liveLimit = false;
     sClick();
     if (ui.live) renderInstant();
+    saveSessionSoon();
     return;
   }
   if (hit === 'axiom') {
@@ -1982,10 +1978,16 @@ function editorKey(ev) {
   if (e.field === 'new') {
     if (ev.key.length === 1 && /^[A-Za-z]$/.test(ev.key)) {
       const k = ev.key.toUpperCase();
-      if (!program.rules[k] && ruleList().length < EDIT_LAYOUT.rulesMax) {
+      if (program.rules[k] !== undefined) {
+        e.field = 'rule:' + k;
+        e.caret = program.rules[k].length;
+        e.scroll = 0;
+        syncEditorScroll(program.rules[k], EDIT_LAYOUT.ruleCols);
+      } else if (ruleList().length < EDIT_LAYOUT.rulesMax) {
         program.rules[k] = '';
         e.field = 'rule:' + k;
         e.caret = 0;
+        e.scroll = 0;
         invalidate();
       }
       return true;
@@ -2094,6 +2096,7 @@ window.addEventListener('pointermove', ev => {
   }
   d.x = p.x; d.y = p.y;
 });
+let lastWheelSound = 0;
 canvasEl.addEventListener('wheel', ev => {
   ev.preventDefault();
   if (ui.card) return;
@@ -2104,18 +2107,15 @@ canvasEl.addEventListener('wheel', ev => {
     return;
   }
   camera.zoomAt(p.x, p.y, ev.deltaY < 0 ? 1.1 : 1 / 1.1);
-  sClick();
+  const t = now();
+  if (t - lastWheelSound >= .08) { lastWheelSound = t; sClick(); }
 }, { passive: false });
 canvasEl.addEventListener('contextmenu', ev => ev.preventDefault());
 
 window.addEventListener('keydown', ev => {
   if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }
   if (ui.card) {
-    if (ev.key === 'Escape') { dismissCard(); return; }
-    if (ev.key === 'Enter' && ui.card.enter >= 0) {
-      const fn = ui.card.buttons[ui.card.enter].fn;
-      if (fn) fn(); else dismissCard();
-    }
+    if (ev.key === 'Escape') dismissCard();
     return;
   }
   if (ui.focus === 'p1' && editor.field) {
@@ -2136,8 +2136,17 @@ window.addEventListener('keydown', ev => {
     if (ui.appsLive) { ui.focus = null; camera.overview(); }
     return;
   }
-  if ((ev.key === 'l' || ev.key === 'L') && ui.stage === 'play' && ui.lesson >= 0 && ui.lesson < LESSONS.length) {
-    openLessonCard(ui.lesson);
+  if ((ev.key === 'l' || ev.key === 'L') && ui.appsLive) {
+    if (ui.stage === 'free') { openFreeCard(); return; }
+    if (ui.stage === 'play' && ui.lesson >= 0 && ui.lesson < LESSONS.length) {
+      openLessonCard(ui.lesson);
+      return;
+    }
+  }
+  if (ev.key === '0' && ui.appsLive) {
+    resetMonitors();
+    saveSessionSoon();
+    sClick();
     return;
   }
   if ((ev.key === '?' || ev.key === 'h' || ev.key === 'H') && ui.appsLive) {
@@ -2146,10 +2155,13 @@ window.addEventListener('keydown', ev => {
       'TURTLE: F AND G DRAW, + AND - TURN BY ANGLE, [ ] SAVE AND RESTORE THE PEN.\n' +
       'ANY OTHER CAPITAL LETTER IS A VARIABLE. AN EMPTY RULE ERASES ITS SYMBOL.\n' +
       'TAPER SHORTENS THE STEP AT EACH BRACKET LEVEL.\n' +
-      'STEP IS MILLISECONDS PER SYMBOL.\n' +
-      'GLOW IS HOW LONG THE BRIGHT TRAIL TAKES TO FADE.\n' +
+      'STEP IS MILLISECONDS PER SYMBOL. GLOW IS AFTERGLOW DECAY TIME.\n' +
+      'ESC RETURNS TO THE ROOM. 0 RESETS MONITOR POSITIONS.\n' +
       'A FINISHED DRAWING IS SCALED TO FIT THE ROOM; NOTHING ELSE IS ADDED.',
-      '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
+      '#dfe9ff', [
+        { label: 'RESET LAYOUT', fn: () => { resetMonitors(); saveSessionSoon(); dismissCard(); } },
+        { label: 'CLOSE', fn: null }
+      ]);
     return;
   }
   if (ui.stage === 'free' && ev.key >= '1' && ev.key <= '6') {
@@ -2174,7 +2186,7 @@ function beginIntro() {
 }
 
 function resetRun() {
-  run.active = false; run.done = false; run.error = '';
+  run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
   run.last = null; run.str = ''; run.total = 0; run.placed = null;
   run.scroll = 0; run.wrap = null;
   clearPlant();
@@ -2206,17 +2218,18 @@ function frame() {
   camera.apply();
   drawBackdrop(t);
   for (const m of Object.values(MONITORS)) drawPool(m, screenPower[m.phos.id]);
-  const smooth = camera.zoom < .95;
-  ctx.imageSmoothingEnabled = smooth;
-  const shift = plantShift();
-  ctx.save();
-  ctx.translate(shift.x, shift.y);
-  ctx.drawImage(plantBase.c, -PLANT_PAD.x, -PLANT_PAD.y);
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = .85;
-  ctx.drawImage(plantGlow.c, -PLANT_PAD.x, -PLANT_PAD.y);
-  ctx.restore();
-  ctx.imageSmoothingEnabled = false;
+  if (run.placed) {
+    ctx.imageSmoothingEnabled = camera.zoom < .95;
+    const shift = plantShift();
+    ctx.save();
+    ctx.translate(shift.x, shift.y);
+    ctx.drawImage(plantBase.c, -PLANT_PAD.x, -PLANT_PAD.y);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = .85;
+    ctx.drawImage(plantGlow.c, -PLANT_PAD.x, -PLANT_PAD.y);
+    ctx.restore();
+    ctx.imageSmoothingEnabled = false;
+  }
   drawDust(t);
   for (const id of zorder) drawMonitorBody(MONITORS[id], screenPower[id], t);
   drawEmergence(t);
