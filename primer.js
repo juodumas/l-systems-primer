@@ -339,19 +339,24 @@ function toggleMute() {
 const LSYS = (() => {
   const CAP = 160000;
 
-  // Rewrite every symbol at once, once per iteration. Unknown symbols stand
-  // for themselves. Throws TOO BIG rather than quietly truncating.
+  // Single parallel rewrite pass. Undefined symbols stand for themselves;
+  // an empty rule erases its symbol (standard D0L erasure).
+  function step(s, rules, cap) {
+    const limit = cap || CAP;
+    let out = '';
+    for (let i = 0; i < s.length; i++) {
+      const r = rules[s[i]];
+      out += (r !== undefined) ? r : s[i];
+      if (out.length > limit) throw new Error('TOO BIG');
+    }
+    return out;
+  }
+
+  // Rewrite every symbol at once, once per iteration. Throws TOO BIG rather
+  // than quietly truncating.
   function expand(axiom, rules, iterations) {
     let s = String(axiom || '').toUpperCase();
-    for (let it = 0; it < iterations; it++) {
-      let out = '';
-      for (let i = 0; i < s.length; i++) {
-        const r = rules[s[i]];
-        out += (r && r.length) ? r : s[i];
-        if (out.length > CAP) throw new Error('TOO BIG');
-      }
-      s = out;
-    }
+    for (let it = 0; it < iterations; it++) s = step(s, rules, CAP);
     return s;
   }
 
@@ -415,7 +420,7 @@ const LSYS = (() => {
     return { segs, box, scale };
   }
 
-  return { expand, turtle, place, CAP };
+  return { step, expand, turtle, place, CAP };
 })();
 
 /* ---------------------------------------------------------------------------
@@ -1255,11 +1260,8 @@ function derivationSteps() {
   steps.push(s);
   const n = Math.min(program.iter, 3);
   for (let i = 0; i < n; i++) {
-    let out = '';
-    for (const ch of s) out += (program.rules[ch] && program.rules[ch].length) ? program.rules[ch] : ch;
-    s = out;
+    try { s = LSYS.step(s, program.rules, 400); } catch (e) { break; }
     steps.push(s);
-    if (s.length > 400) break;
   }
   traceCache = { key, steps };
   return steps;
@@ -1329,10 +1331,10 @@ const LESSONS = [
     body: 'A LINE IS A STRING OF DRAWING SYMBOLS.\n' +
           '~F~ MEANS: STEP FORWARD AND DRAW.\n' +
           'THE AXIOM IS THE STRING THE MACHINE STARTS WITH.\n' +
-          'HERE IT IS JUST ~F~, SO THE RESULT IS ONE SEGMENT.\n' +
+          'CLICK AXIOM ON P1 AND TYPE ~FF~ TO DRAW TWO SEGMENTS.\n' +
           'THIS IS ALL A LINE IS.',
-    task: 'PRESS EXECUTE',
-    check: () => true
+    task: 'TYPE FF IN AXIOM, THEN EXECUTE',
+    check: p => p.axiom.length >= 2
   },
   {
     title: 'TURNS',
@@ -1340,11 +1342,11 @@ const LESSONS = [
     focus: 'p1',
     body: 'A TURN CHANGES THE PEN HEADING WITHOUT DRAWING.\n' +
           '~+~ TURNS LEFT BY ANGLE.  ~-~ TURNS RIGHT.\n' +
-          'FOUR STEPS AND FOUR 90 DEGREE TURNS CLOSE A SQUARE.\n' +
+          'AT 90 DEGREES FOUR STEPS CLOSE A SQUARE; AT 60 THEY OPEN INTO AN ARC.\n' +
           'TURNS AND STEPS BALANCE OUT; NOTHING ELSE IS REMEMBERED.\n' +
           'THIS IS ALL A TURN IS.',
-    task: 'PRESS EXECUTE',
-    check: () => true
+    task: 'SET ANGLE TO 60, THEN EXECUTE',
+    check: p => p.angle === 60
   },
   {
     title: 'REWRITING',
@@ -1356,34 +1358,34 @@ const LESSONS = [
           'THAT IS WHERE DETAIL AT EVERY SCALE COMES FROM.\n' +
           '~F -> F+F--F+F~ TURNS A TRIANGLE INTO A SNOWFLAKE.\n' +
           'THIS IS ALL REWRITING IS.',
-    task: 'RAISE ITER TO 3 OR MORE, THEN EXECUTE',
+    task: 'RAISE ITER TO 3+, THEN EXECUTE',
     check: p => p.iter >= 3
   },
   {
     title: 'BRANCHES',
-    preset: PRESETS.branch,
+    preset: { ...PRESETS.branch, rules: { F: 'F[+F]F' } },
     focus: 'p1',
     body: 'A BRANCH IS A PEN YOU CAN PUT DOWN AND PICK UP AGAIN.\n' +
           '~[~ PUTS THE PEN DOWN AND STARTS A SIDE STEM.\n' +
           '~]~ PICKS THE OLD PEN BACK UP AND CARRIES ON.\n' +
-          'SO ~F[+F]F~ DRAWS A STEM, A SIDE SHOOT, THEN THE STEM AGAIN.\n' +
+          '~F[+F]F~ ONLY SHOOTS LEFT; ADD ~[-F]~ TO GIVE IT A RIGHT BRANCH.\n' +
           'THE BRACKETED PART CANNOT DISTURB THE REST.\n' +
           'THIS IS ALL A BRANCH IS.',
-    task: 'PRESS EXECUTE',
-    check: () => true
+    task: 'ADD [-F] TO RULE F, THEN EXECUTE',
+    check: p => (p.rules.F || '').includes('[-F]')
   },
   {
     title: 'VARIABLES',
-    preset: PRESETS.tree,
+    preset: { ...PRESETS.tree, rules: { X: PRESETS.tree.rules.X } },
     focus: 'p1',
     body: 'A VARIABLE IS A SYMBOL THAT DRAWS NOTHING.\n' +
           '~X~ EXISTS ONLY TO BE REWRITTEN. IT IS A BUD.\n' +
           '~F~ DRAWS.  ~X~ DOES NOT.\n' +
-          'REPLACE ~X~ WITH A BRANCH AND THE BUD BECOMES GROWTH.\n' +
+          'CLICK ~?=~ TO ADD ~F=FF~ SO OLD STEMS STRETCH AS BUDS GROW.\n' +
           'THE SPLIT BETWEEN DRAWING AND GROWING IS THE DESIGN.\n' +
           'THIS IS ALL A VARIABLE IS.',
-    task: 'PRESS EXECUTE',
-    check: () => true
+    task: 'ADD RULE F=FF VIA ?=, THEN EXECUTE',
+    check: p => p.rules.F === 'FF'
   },
   {
     title: 'TAPER',
@@ -1395,7 +1397,7 @@ const LESSONS = [
           'SAME STRING, DIFFERENT PLANT.\n' +
           'GRAMMAR AND INTERPRETATION ARE SEPARATE LAYERS.\n' +
           'THIS IS ALL TAPER IS.',
-    task: 'SET TAPER TO 0.85 OR LESS, THEN EXECUTE',
+    task: 'SET TAPER <= 0.85, THEN EXECUTE',
     check: p => p.taper <= .85
   }
 ];
@@ -2142,7 +2144,7 @@ window.addEventListener('keydown', ev => {
     showCard('REFERENCE',
       'GRAMMAR: AN AXIOM AND RULES. EACH ITERATION REWRITES EVERY SYMBOL AT ONCE.\n' +
       'TURTLE: F AND G DRAW, + AND - TURN BY ANGLE, [ ] SAVE AND RESTORE THE PEN.\n' +
-      'ANY OTHER CAPITAL LETTER IS A VARIABLE.\n' +
+      'ANY OTHER CAPITAL LETTER IS A VARIABLE. AN EMPTY RULE ERASES ITS SYMBOL.\n' +
       'TAPER SHORTENS THE STEP AT EACH BRACKET LEVEL.\n' +
       'STEP IS MILLISECONDS PER SYMBOL.\n' +
       'GLOW IS HOW LONG THE BRIGHT TRAIL TAKES TO FADE.\n' +
