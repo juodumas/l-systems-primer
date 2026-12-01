@@ -1326,12 +1326,12 @@ const LESSONS = [
     title: 'A LINE',
     preset: PRESETS.line,
     focus: 'p1',
-    body: 'AN L-SYSTEM IS A GRAMMAR: A STARTING STRING PLUS RULES THAT REWRITE IT.\n' +
-          'A PEN READS THE STRING ONE SYMBOL AT A TIME AND DOES WHAT EACH SYMBOL SAYS.\n' +
-          'THE ~GRAMMAR~ SCREEN HOLDS THAT STARTING STRING (THE AXIOM) AND THE RULES.\n' +
-          'THIS LESSON STARTS WITH AXIOM ~F~ AND NO RULES, SO THE STRING IS ~F~.\n' +
-          'THE ~RESULT~ SCREEN SHOWS THAT STRING.\n' +
-          'THE PEN READS ~F~ AS: STEP FORWARD AND DRAW ONE STRAIGHT LINE.',
+    body: 'AN L-SYSTEM IS A GRAMMAR: AN AXIOM PLUS RULES THAT REWRITE IT.\n' +
+          'THE AXIOM IS THE STARTING STRING OF SYMBOLS.\n' +
+          'THIS LESSON HAS AXIOM ~F~ AND NO RULES.\n' +
+          '\n' +
+          'WITH NO RULES, THE FINAL STRING IS STILL ~F~.\n' +
+          'A PEN READS IT ONE SYMBOL AT A TIME: ~F~ MEANS STEP FORWARD AND DRAW ONE LINE.\n',
     task: 'PRESS EXECUTE AND WATCH THE RESULT',
     check: () => true
   },
@@ -1677,7 +1677,7 @@ function cardLines(c) {
 function cardMetrics(c) {
   const lines = cardLines(c);
   const w = 500;
-  const h = 34 + lines.length * 11 + 26;
+  const h = 34 + lines.length * 11 + 20;
   return { lines, w, h, x: 14, y: H - h - 14 };
 }
 function cardButtonRects(c, met) {
