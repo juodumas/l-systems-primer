@@ -1694,6 +1694,19 @@ function openLessonCard(i) {
   // task line, no blank line, no DONE. The top bar already reports DONE.
   showCard(l.title, l.body + '\n\n~TASK:~ ' + l.task, MONITORS[l.focus].phos.main, buttons);
 }
+function openReferenceCard() {
+  showCard('REFERENCE',
+    'GRAMMAR: AN AXIOM AND RULES. EACH ITERATION REWRITES EVERY SYMBOL AT ONCE.\n' +
+    'TURTLE: F AND G DRAW, + AND - TURN BY ANGLE, [ ] SAVE AND RESTORE THE PEN.\n' +
+    'ANY OTHER CAPITAL LETTER IS A VARIABLE. AN EMPTY RULE ERASES ITS SYMBOL.\n' +
+    'TAPER SHORTENS THE STEP AT EACH BRACKET LEVEL.\n' +
+    'STEP IS MILLISECONDS PER SYMBOL. GLOW IS AFTERGLOW DECAY TIME.\n' +
+    'TRACE: < > STEP THROUGH GENERATIONS. BRIGHT SYMBOLS HAVE RULES.\n' +
+    'HOVER OR CLICK ONE TO SEE ITS RULE AND ITS OUTPUT BELOW.\n' +
+    'ESC RETURNS TO THE ROOM.\n' +
+    'A FINISHED DRAWING IS SCALED TO FIT THE ROOM; NOTHING ELSE IS ADDED.',
+    '#dfe9ff', [{ label: 'HIDE', fn: null }]);
+}
 function openFreeCard() {
   showCard('FREE PLAY',
     'PRESETS:  1 TREE  2 KOCH  3 SIERPINSKI  4 HILBERT  5 DRAGON  6 BUSH\n' +
@@ -2246,6 +2259,11 @@ window.addEventListener('keydown', ev => {
   if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }
   if (ui.card) {
     if (ev.key === 'Escape') { dismissCard(); return; }
+    if ((ev.key === '?' || ev.key === 'h' || ev.key === 'H') && ui.appsLive) {
+      if (ui.card.title === 'REFERENCE') dismissCard();
+      else openReferenceCard();
+      return;
+    }
     // The room behind a card is live: clicks already pass through to GRAMMAR,
     // so the editor must keep its keys while the lecture is open.
     if (ui.focus === 'p1' && editor.field && editorKey(ev)) { ev.preventDefault(); return; }
@@ -2288,17 +2306,7 @@ window.addEventListener('keydown', ev => {
     }
   }
   if ((ev.key === '?' || ev.key === 'h' || ev.key === 'H') && ui.appsLive) {
-    showCard('REFERENCE',
-      'GRAMMAR: AN AXIOM AND RULES. EACH ITERATION REWRITES EVERY SYMBOL AT ONCE.\n' +
-      'TURTLE: F AND G DRAW, + AND - TURN BY ANGLE, [ ] SAVE AND RESTORE THE PEN.\n' +
-      'ANY OTHER CAPITAL LETTER IS A VARIABLE. AN EMPTY RULE ERASES ITS SYMBOL.\n' +
-      'TAPER SHORTENS THE STEP AT EACH BRACKET LEVEL.\n' +
-      'STEP IS MILLISECONDS PER SYMBOL. GLOW IS AFTERGLOW DECAY TIME.\n' +
-      'TRACE: < > STEP THROUGH GENERATIONS. BRIGHT SYMBOLS HAVE RULES.\n' +
-      'HOVER OR CLICK ONE TO SEE ITS RULE AND ITS OUTPUT BELOW.\n' +
-      'ESC RETURNS TO THE ROOM.\n' +
-      'A FINISHED DRAWING IS SCALED TO FIT THE ROOM; NOTHING ELSE IS ADDED.',
-      '#dfe9ff', [{ label: 'HIDE', fn: null }]);
+    openReferenceCard();
     return;
   }
   if (ui.stage === 'free' && ev.key >= '1' && ev.key <= '6') {
