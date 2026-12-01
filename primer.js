@@ -17,10 +17,10 @@
     11. UI          cards, lesson flow, pointer + keyboard
     12. LOOP        the frame
 
-   To add a lesson: append to LESSONS. Each needs a preset (or null to keep the
-   current program), a card, a focus monitor, and a check(program, run).
-   To add a preset: append to PRESETS. To add a symbol: extend LSYS.turtle and
-   the LEGEND array in one place each.
+   To add a lesson: append to LESSONS. Each needs a preset, a focus monitor,
+   body text, a task line, and a check(program). To add a preset: append to
+   PRESETS. To add a symbol: extend LSYS.turtle and the LEGEND array in one
+   place each.
    =========================================================================== */
 (() => {
 'use strict';
@@ -31,7 +31,11 @@
 const W = 640, H = 360;
 const WORLD = { w: 760, h: 1100 };
 const FLOOR_Y = 886;
-const ORIGIN = { x: 370, y: 677 };   // where the plant leaves the middle monitor
+// The plant leaves the top of the middle monitor, wherever that monitor is.
+function p3Origin() {
+  const m = MONITORS.p3;
+  return { x: m.cx, y: m.screen.y };
+}
 
 const PHOS = {
   p1: { id: 'p1', name: 'P1', role: 'GRAMMAR', main: '#3dff88', dim: '#1a5c33', bright: '#c8ffdd', glass: '#04160c', bloom: 'rgba(60,255,140,' },
@@ -47,11 +51,55 @@ const MONITORS = {
 for (const m of Object.values(MONITORS)) {
   m.cx = m.screen.x + m.screen.w / 2;
   m.cy = m.screen.y + m.screen.h / 2;
-  m.canvas = document.createElement('canvas');
-  m.canvas.width = m.screen.w;
-  m.canvas.height = m.screen.h;
-  m.g = m.canvas.getContext('2d');
-  m.g.imageSmoothingEnabled = false;
+  m.home = { x: m.screen.x, y: m.screen.y };
+}
+
+// Each screen is drawn straight into the scene, in world coordinates, at the
+// full backing-store resolution. Text snaps its glyph pixels to the device
+// grid, so legibility is the same at every camera zoom instead of depending on
+// which integer upscale the monitor happens to be at.
+function beginScreen(m) {
+  const s = m.screen;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(s.x, s.y, s.w, s.h);
+  ctx.clip();
+  ctx.translate(s.x, s.y);
+  ctx.fillStyle = m.phos.glass;
+  ctx.fillRect(0, 0, s.w, s.h);
+  screenScanlines(m);
+  return ctx;
+}
+
+// Scanlines belong to the glass, so they are painted under the phosphor text.
+// Over the text they would chop every glyph into dashes at some zoom levels.
+function screenScanlines(m) {
+  const s = m.screen;
+  const dr = {
+    x: (s.x - camera.x) * camera.zoom * viewScale + canvas.width / 2,
+    y: (s.y - camera.y) * camera.zoom * viewScale + canvas.height / 2,
+    w: s.w * camera.zoom * viewScale,
+    h: s.h * camera.zoom * viewScale
+  };
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = 'rgba(0,0,0,.13)';
+  for (let yy = Math.round(dr.y); yy < dr.y + dr.h; yy += 3) {
+    ctx.fillRect(Math.round(dr.x), yy, Math.round(dr.w), 1);
+  }
+  ctx.restore();
+}
+function endScreen() { ctx.restore(); }
+function lodActive() {
+  return viewScale * camera.zoom * 6 < 10;
+}
+function drawLodScreen(m, status) {
+  const g = beginScreen(m), p = m.phos;
+  const w = m.screen.w, h = m.screen.h;
+  text(g, p.name, w / 2, h / 2 - 24, p.main, 2, 'center');
+  text(g, p.role, w / 2, h / 2 - 4, p.dim, 2, 'center');
+  if (status) text(g, status, w / 2, h - 16, p.main, 2, 'center');
+  endScreen();
 }
 
 const canvas = document.getElementById('game');
@@ -60,6 +108,22 @@ ctx.imageSmoothingEnabled = false;
 
 const canvasEl = canvas;
 const live = document.getElementById('live');
+
+// The page draws in a 640x360 world; the backing store follows the viewport so
+// text and linework are sharp at any window size. `viewScale` is device pixels
+// per world unit.
+let viewScale = 1;
+function fitCanvas() {
+  const r = canvasEl.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(320, Math.round(r.width * dpr));
+  const h = Math.max(180, Math.round(r.height * dpr));
+  if (canvasEl.width !== w || canvasEl.height !== h) {
+    canvasEl.width = w; canvasEl.height = h;
+  }
+  viewScale = w / W;
+}
+window.addEventListener('resize', fitCanvas);
 
 /* ---------------------------------------------------------------------------
    2. FONT
@@ -136,19 +200,32 @@ function text(g, s, x, y, color = '#c8ffdd', scale = 1, align = 'left', alpha = 
   if (align === 'center') ox = Math.round(x - textWidth(s, scale) / 2);
   else if (align === 'right') ox = Math.round(x - textWidth(s, scale));
   const oy = Math.round(y);
-  g.save();
-  g.globalAlpha = alpha;
-  g.fillStyle = color;
+  const m = g.getTransform();
+  const path = new Path2D();
   for (let i = 0; i < s.length; i++) {
     const rows = FONT[s[i]] || FONT['?'];
     for (let r = 0; r < 7; r++) {
       const row = rows[r];
-      for (let c = 0; c < 5; c++) {
-        if (row[c]) g.fillRect(ox + c * scale, oy + r * scale, scale, scale);
+      let c = 0;
+      while (c < 5) {
+        if (!row[c]) { c++; continue; }
+        let c2 = c;
+        while (c2 + 1 < 5 && row[c2 + 1]) c2++;
+        const dx = Math.round(m.a * (ox + c * scale) + m.e);
+        const dx2 = Math.round(m.a * (ox + (c2 + 1) * scale) + m.e);
+        const dy = Math.round(m.d * (oy + r * scale) + m.f);
+        const dy2 = Math.round(m.d * (oy + (r + 1) * scale) + m.f);
+        path.rect(dx, dy, Math.max(1, dx2 - dx), Math.max(1, dy2 - dy));
+        c = c2 + 1;
       }
     }
     ox += 6 * scale;
   }
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = alpha;
+  g.fillStyle = color;
+  g.fill(path);
   g.restore();
 }
 function wrap(s, cols) {
@@ -361,21 +438,31 @@ const PRESETS = {
    base: every segment at its settled brightness.
    glow: the most recent segments, decaying. This is the afterglow parameter.
    --------------------------------------------------------------------------- */
+// A generous margin around the room: the middle monitor can be dragged, and
+// the plant travels with it.
+const PLANT_PAD = { x: 340, y: 180 };
 function makeLayer() {
   const c = document.createElement('canvas');
-  c.width = WORLD.w; c.height = WORLD.h;
+  c.width = WORLD.w + PLANT_PAD.x * 2;
+  c.height = WORLD.h + PLANT_PAD.y * 2;
   const g = c.getContext('2d');
   g.imageSmoothingEnabled = false;
   g.lineCap = 'round';
   g.lineJoin = 'round';
+  g.translate(PLANT_PAD.x, PLANT_PAD.y);
   return { c, g };
 }
 const plantBase = makeLayer();
 const plantGlow = makeLayer();
 
 function clearPlant() {
-  plantBase.g.clearRect(0, 0, WORLD.w, WORLD.h);
-  plantGlow.g.clearRect(0, 0, WORLD.w, WORLD.h);
+  for (const layer of [plantBase, plantGlow]) {
+    const g = layer.g;
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, layer.c.width, layer.c.height);
+    g.restore();
+  }
 }
 
 function drawSegment(layer, s, color, width, alpha) {
@@ -395,7 +482,7 @@ function fadeGlow(dt) {
   g.save();
   g.globalCompositeOperation = 'destination-out';
   g.fillStyle = `rgba(0,0,0,${clamp(dt / Math.max(.2, program.glow), 0, 1)})`;
-  g.fillRect(0, 0, WORLD.w, WORLD.h);
+  g.fillRect(-PLANT_PAD.x, -PLANT_PAD.y, plantGlow.c.width, plantGlow.c.height);
   g.restore();
 }
 
@@ -405,14 +492,33 @@ function fadeGlow(dt) {
 const run = {
   active: false, done: false, error: '',
   str: '', total: 0, t0: 0, dur: 1, p: 0,
-  placed: null, drawnIdx: -1, tip: { x: ORIGIN.x, y: ORIGIN.y }, top: ORIGIN.y,
+  placed: null, drawnIdx: -1, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
   executions: 0, doneAt: 0, glowDirty: false,
+  origin: { x: 0, y: 0 }, scroll: 0, wrap: null,
   last: null
 };
 
+function plantShift() {
+  if (!run.placed) return { x: 0, y: 0 };
+  const o = p3Origin();
+  return { x: o.x - run.origin.x, y: o.y - run.origin.y };
+}
+
+// Any edit invalidates the drawing on the growth screen: the final string is
+// kept until the program changes, then the screen goes back to EXECUTE.
 function invalidate() {
   run.error = '';
+  run.active = false;
+  run.done = false;
+  run.last = null;
+  run.str = '';
+  run.total = 0;
+  run.placed = null;
+  run.scroll = 0;
+  run.wrap = null;
+  clearPlant();
   if (ui.live) renderInstant();
+  saveSessionSoon();
 }
 
 // LIVE mode: redraw the current program with no animation and no camera move.
@@ -424,12 +530,13 @@ function renderInstant() {
   const geo = LSYS.turtle(ex.str, program.angle, program.taper);
   if (!geo.drew) return false;
   clearPlant();
-  const placed = LSYS.place(geo, ORIGIN);
+  const placed = LSYS.place(geo, p3Origin());
   for (const s of placed.segs) {
     drawSegment(plantBase, s, MONITORS.p3.phos.main, 1.7, .95);
     drawSegment(plantGlow, s, MONITORS.p3.phos.bright, 3.6, .50);
   }
   run.str = ex.str; run.total = ex.str.length;
+  run.placed = placed; run.origin = p3Origin(); run.scroll = 0; run.wrap = null;
   run.last = { symbols: ex.str.length, segments: geo.drew, length: 0 };
   run.done = true; run.active = false; run.doneAt = now(); run.glowDirty = true;
   camera.box = placed.box;
@@ -460,8 +567,11 @@ function execute() {
   clearPlant();
   run.active = false; run.done = false; run.error = '';
   run.drawnIdx = -1; run.p = 0;
-  run.tip = { x: ORIGIN.x, y: ORIGIN.y };
-  run.top = ORIGIN.y;
+  run.str = ''; run.total = 0; run.placed = null; run.scroll = 0; run.wrap = null;
+  run.origin = p3Origin();
+  run.tip = { x: run.origin.x, y: run.origin.y };
+  run.top = run.origin.y;
+  run.scroll = 0;
   run.executions++;
   const ex = expanded();
   if (ex.big) {
@@ -479,7 +589,7 @@ function execute() {
   const geo = LSYS.turtle(str, program.angle, program.taper);
   run.str = str;
   run.total = str.length;
-  run.placed = LSYS.place(geo, ORIGIN);
+  run.placed = LSYS.place(geo, p3Origin());
   run.dur = clamp(str.length * program.step / 1000, .25, 12);
   if (program.step === 0) run.dur = .12;
   run.t0 = now();
@@ -489,7 +599,7 @@ function execute() {
   camera.follow = true;
   camera.followAt = now();
   camera.set(MONITORS.p3.cx, MONITORS.p3.cy - 4, 1.25);
-  if (ui.appsLive) ui.focus = 'p3';
+  if (ui.appsLive) { ui.focus = 'p3'; bringToFront('p3'); }
   return true;
 }
 
@@ -507,13 +617,19 @@ function updateRun(dt) {
       run.tip.x = s.x2; run.tip.y = s.y2;
       run.top = Math.min(run.top, s.y1, s.y2);
     }
-    camera.tip = run.tip;
-    camera.top = run.top;
+    const sh = plantShift();
+    camera.tip = { x: run.tip.x + sh.x, y: run.tip.y + sh.y };
+    camera.top = run.top + sh.y;
     if (run.p >= 1) {
       run.active = false; run.done = true; run.doneAt = now();
+      run.scroll = 0;
       camera.follow = false;
-      const fb = { ...run.placed.box };
-      fb.y2 = Math.max(fb.y2, ORIGIN.y + 96);
+      const sh = plantShift();
+      const fb = {
+        x1: run.placed.box.x1 + sh.x, y1: run.placed.box.y1 + sh.y,
+        x2: run.placed.box.x2 + sh.x, y2: run.placed.box.y2 + sh.y
+      };
+      fb.y2 = Math.max(fb.y2, p3Origin().y + 96);
       camera.fitBox(fb);
       sDone();
       onRunComplete();
@@ -532,10 +648,17 @@ const camera = {
   x: 368, y: 792, zoom: .9,
   tx: 368, ty: 792, tz: .9,
   follow: false, followAt: 0,
-  tip: { x: ORIGIN.x, y: ORIGIN.y }, top: ORIGIN.y,
-  box: null,
+  tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
+  box: null, anim: null,
   bounds: { x1: 10, y1: 20, x2: WORLD.w - 10, y2: 960 },
-  set(x, y, z) { this.tx = x; this.ty = y; this.tz = z; },
+  set(x, y, z, dur) {
+    this.tx = x; this.ty = y; this.tz = z;
+    this.anim = { x0: this.x, y0: this.y, z0: this.zoom, t0: now(), dur: dur || .62 };
+  },
+  jump() {
+    this.anim = null;
+    this.x = this.tx; this.y = this.ty; this.zoom = this.tz;
+  },
   overview() {
     this.follow = false;
     this.bounds = { x1: -160, y1: -120, x2: WORLD.w + 160, y2: WORLD.h };
@@ -561,31 +684,41 @@ const camera = {
     const w = Math.max(60, box.x2 - box.x1);
     const h = Math.max(60, box.y2 - box.y1);
     const top = topInset || 24, bottom = bottomInset || H - 42;
-    const z = clamp(Math.min((W - 90) / w, (bottom - top) / h), .30, 2.2);
+    const z = clamp(Math.min((W - 90) / w, (bottom - top) / h), .34, 2.2);
     this.box = box;
     this.follow = false;
     // nudge the subject up so the inventory bar does not cover its feet
     const lift = (H / 2 - (top + bottom) / 2) / z;
     this.set((box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2 + lift, z);
     this.bounds = {
-      x1: box.x1 - 320, y1: box.y1 - 320,
-      x2: box.x2 + 320, y2: box.y2 + 320
+      x1: box.x1 - 360, y1: box.y1 - 360,
+      x2: box.x2 + 360, y2: box.y2 + 360
     };
   },
   update(dt) {
-    const k = 1 - Math.exp(-dt * 7);
     if (this.follow) {
+      this.anim = null;
+      const k = 1 - Math.exp(-dt * 7);
       this.tz = lerp(this.tz, 1.12, k * .4);
-      if (now() - this.followAt > .4 && this.tip.y < ORIGIN.y - 84) {
-        // once the sprout is clear of the machine, follow the pen itself
+      if (now() - this.followAt > .4 && this.tip.y < p3Origin().y - 84) {
         this.tx = lerp(this.tx, this.tip.x, k * .7);
         this.ty = lerp(this.ty, this.tip.y + 46 / this.zoom, k * .7);
       }
+      this.x = lerp(this.x, this.tx, k);
+      this.y = lerp(this.y, this.ty, k);
+      this.zoom = lerp(this.zoom, this.tz, k);
+    } else if (this.anim) {
+      const a = this.anim;
+      const k = clamp((now() - a.t0) / a.dur);
+      const e = easeInOut(k);
+      this.x = lerp(a.x0, this.tx, e);
+      this.y = lerp(a.y0, this.ty, e);
+      this.zoom = lerp(a.z0, this.tz, e);
+      if (k >= 1) { this.anim = null; this.x = this.tx; this.y = this.ty; this.zoom = this.tz; }
+    } else {
+      this.x = this.tx; this.y = this.ty; this.zoom = this.tz;
     }
-    this.x = lerp(this.x, this.tx, k);
-    this.y = lerp(this.y, this.ty, k);
-    this.zoom = lerp(this.zoom, this.tz, k);
-    this.zoom = clamp(this.zoom, .28, 2.6);
+    this.zoom = clamp(this.zoom, .34, 2.6);
     const hw = W / 2 / this.zoom, hh = H / 2 / this.zoom;
     const b = this.bounds;
     if (b.x2 - b.x1 > hw * 2) this.x = clamp(this.x, b.x1 + hw, b.x2 - hw);
@@ -605,14 +738,18 @@ const camera = {
     };
   },
   panBy(dx, dy) {
+    this.anim = null;
     this.tx -= dx / this.zoom;
     this.ty -= dy / this.zoom;
     this.x = this.tx; this.y = this.ty;
   },
-  zoomBy(f) {
-    const z = clamp(this.tz * f, .4, 2.6);
+  zoomAt(sx, sy, f) {
+    const before = this.toWorld(sx, sy);
+    const z = clamp(this.tz * f, .42, 2.6);
     this.tz = z;
-    this.x = this.tx; this.y = this.ty;
+    this.tx = before.x - (sx - W / 2) / z;
+    this.ty = before.y - (sy - H / 2) / z;
+    this.anim = { x0: this.x, y0: this.y, z0: this.zoom, t0: now(), dur: .22 };
   }
 };
 
@@ -681,7 +818,7 @@ function drawMonitorBody(m, power, t) {
 
   // contact shadow
   ctx.save();
-  ctx.translate(m.cx, FLOOR_Y + 4);
+  ctx.translate(m.cx, Math.min(FLOOR_Y + 4, y + h + 8));
   ctx.scale(1, .12);
   const sh = ctx.createRadialGradient(0, 0, 10, 0, 0, w * .72);
   sh.addColorStop(0, 'rgba(0,0,0,.7)');
@@ -704,14 +841,18 @@ function drawMonitorBody(m, power, t) {
     ctx.fillRect(side < 0 ? sx - 1 : sx + 1, y + 14, 1, h - 18);
   }
 
-  // feet
+  // feet: only when the casing is near the floor; a floating monitor keeps none
   const fy = y + h;
-  ctx.fillStyle = '#040605';
-  ctx.fillRect(x + 18, fy - 2, 26, FLOOR_Y - fy + 2);
-  ctx.fillRect(x + w - 44, fy - 2, 26, FLOOR_Y - fy + 2);
-  ctx.fillStyle = 'rgba(60,90,76,.10)';
-  ctx.fillRect(x + 18, fy - 2, 26, 1);
-  ctx.fillRect(x + w - 44, fy - 2, 26, 1);
+  const gap = FLOOR_Y - fy;
+  const foot = clamp(gap, 0, 64);
+  if (gap > 2 && gap < 90) {
+    ctx.fillStyle = '#040605';
+    ctx.fillRect(x + 18, fy - 2, 26, foot + 2);
+    ctx.fillRect(x + w - 44, fy - 2, 26, foot + 2);
+    ctx.fillStyle = 'rgba(60,90,76,.10)';
+    ctx.fillRect(x + 18, fy - 2, 26, 1);
+    ctx.fillRect(x + w - 44, fy - 2, 26, 1);
+  }
 
   // casing
   ctx.fillStyle = '#070a09';
@@ -733,14 +874,27 @@ function drawMonitorBody(m, power, t) {
   ctx.fillRect(x + b - 7, y + b - 7, 3, s.h + 14);
   ctx.restore();
 
-  // screen glass
-  ctx.fillStyle = p.glass;
-  ctx.fillRect(s.x, s.y, s.w, s.h);
-  ctx.drawImage(m.canvas, s.x, s.y);
+  // screen glass, contents rendered live at device resolution
+  if (m.phos.id === 'p1') drawP1(t);
+  else if (m.phos.id === 'p3') drawP3(t);
+  else drawP4(t);
 
-  // scanlines
-  ctx.fillStyle = 'rgba(0,0,0,.22)';
-  for (let yy = s.y; yy < s.y + s.h; yy += 2) ctx.fillRect(s.x, yy, s.w, 1);
+  // scanlines in device space: a 1px line every 3px, whatever the zoom
+  const dr = {
+    x: (s.x - camera.x) * camera.zoom * viewScale + canvas.width / 2,
+    y: (s.y - camera.y) * camera.zoom * viewScale + canvas.height / 2,
+    w: s.w * camera.zoom * viewScale,
+    h: s.h * camera.zoom * viewScale
+  };
+  if (ui.scanlines !== false) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = 'rgba(0,0,0,.09)';
+    for (let yy = Math.round(dr.y); yy < dr.y + dr.h; yy += 4) {
+      ctx.fillRect(Math.round(dr.x), yy, Math.round(dr.w), 1);
+    }
+    ctx.restore();
+  }
 
   // vignette on the tube
   const v = ctx.createRadialGradient(s.x + s.w / 2, s.y + s.h / 2, Math.min(s.w, s.h) * .25, s.x + s.w / 2, s.y + s.h / 2, s.w * .62);
@@ -814,16 +968,21 @@ function drawRoom(t) {
   const power = { p1: screenPower.p1, p3: screenPower.p3, p4: screenPower.p4 };
   for (const m of Object.values(MONITORS)) drawPool(m, power[m.phos.id]);
   drawDust(t);
-  // back to front: p1, p4, p3 sits slightly proud
-  drawMonitorBody(MONITORS.p1, power.p1, t);
-  drawMonitorBody(MONITORS.p4, power.p4, t);
-  drawMonitorBody(MONITORS.p3, power.p3, t);
+  for (const id of zorder) drawMonitorBody(MONITORS[id], power[id], t);
 }
 
 /* ---------------------------------------------------------------------------
    9. APPS — what each monitor's screen shows.
    --------------------------------------------------------------------------- */
 const screenPower = { p1: 0, p3: 0, p4: 0 };
+let zorder = ['p1', 'p4', 'p3'];
+function bringToFront(id) {
+  const i = zorder.indexOf(id);
+  if (i >= 0 && i < zorder.length - 1) {
+    zorder.splice(i, 1);
+    zorder.push(id);
+  }
+}
 const editor = { field: null, caret: 0, pendingKey: false, hover: null };
 
 // One row per parameter: a label, then [ -  value  + ]. Button x positions are
@@ -834,11 +993,11 @@ const EDIT_LAYOUT = {
   ruleValueX: 24,
   rulesMax: 5,
   params: [
-    { key: 'angle', label: 'ANGLE', x: 2, y: 69, valueX: 52, valW: 18, step: 5, min: 0, max: 180, fmt: v => String(v) },
-    { key: 'iter', label: 'ITER', x: 90, y: 69, valueX: 134, valW: 18, step: 1, min: 0, max: 12, fmt: v => String(v) },
-    { key: 'step', label: 'STEP', x: 2, y: 78, valueX: 52, valW: 24, step: 1, min: 0, max: 40, fmt: v => v + 'MS' },
-    { key: 'glow', label: 'GLOW', x: 90, y: 78, valueX: 134, valW: 18, step: .2, min: 0, max: 5, fmt: v => v.toFixed(1) },
-    { key: 'taper', label: 'TAPER', x: 2, y: 87, valueX: 58, valW: 24, step: .05, min: .2, max: 1, fmt: v => v.toFixed(2) }
+    { key: 'angle', label: 'ANGLE', x: 2, y: 69, valueX: 66, valW: 34, step: 5, min: -180, max: 180, fmt: v => String(v) },
+    { key: 'iter', label: 'ITER', x: 96, y: 69, valueX: 150, valW: 24, step: 1, min: 0, max: 12, fmt: v => String(v) },
+    { key: 'step', label: 'STEP', x: 2, y: 78, valueX: 66, valW: 34, step: 1, min: 0, max: 40, fmt: v => v + 'MS' },
+    { key: 'glow', label: 'GLOW', x: 96, y: 78, valueX: 150, valW: 24, step: .2, min: 0, max: 5, fmt: v => v.toFixed(1) },
+    { key: 'taper', label: 'TAPER', x: 2, y: 87, valueX: 66, valW: 34, step: .05, min: .2, max: 1, fmt: v => v.toFixed(2) }
   ],
   execute: { x: 22, y: 95, w: 96, h: 12 },
   live: { x: 124, y: 95, w: 48, h: 12 }
@@ -850,8 +1009,7 @@ function paramButtons(prm) {
 function ruleList() { return Object.keys(program.rules); }
 
 function drawArrowScreen(m, dir, t) {
-  const g = m.g, p = m.phos, w = m.screen.w, h = m.screen.h;
-  g.fillStyle = p.glass; g.fillRect(0, 0, w, h);
+  const g = beginScreen(m), p = m.phos, w = m.screen.w, h = m.screen.h;
   g.save();
   g.translate(w / 2, h / 2 - 4);
   if (dir === 'left') g.scale(-1, 1);
@@ -865,13 +1023,14 @@ function drawArrowScreen(m, dir, t) {
   }
   g.globalAlpha = 1;
   g.restore();
-
+  endScreen();
 }
 
 function drawP1(t) {
-  const m = MONITORS.p1, g = m.g, p = m.phos;
+  const m = MONITORS.p1, p = m.phos;
   if (!ui.appsLive) { drawArrowScreen(m, 'right', t); return; }
-  g.fillStyle = p.glass; g.fillRect(0, 0, m.screen.w, m.screen.h);
+  if (lodActive()) { drawLodScreen(m, 'EDIT'); return; }
+  const g = beginScreen(m);
   g.fillStyle = 'rgba(20,80,45,.18)'; g.fillRect(0, 0, m.screen.w, 12);
   text(g, 'GRAMMAR', 4, 3, p.main, 1);
   const secs = runSeconds();
@@ -935,7 +1094,7 @@ function drawP1(t) {
   g.strokeRect(lv.x + .5, lv.y + .5, lv.w - 1, lv.h - 1);
   if (ui.live) { g.fillStyle = p.main; g.fillRect(lv.x + 4, lv.y + 4, 3, 3); }
   text(g, 'LIVE', lv.x + 12, lv.y + 3, ui.live ? p.bright : (lhot ? p.main : p.dim), 1);
-
+  endScreen();
 }
 
 function drawCaret(g, x, y, p) {
@@ -953,66 +1112,110 @@ function drawStepBox(g, x, y, label, p, hot) {
 }
 
 // ---- P3: the growth screen -------------------------------------------------
-function drawP3(t) {
-  const m = MONITORS.p3, g = m.g, p = m.phos;
-  const w = m.screen.w, h = m.screen.h;
-  g.fillStyle = p.glass; g.fillRect(0, 0, w, h);
-  g.fillStyle = 'rgba(90,55,10,.20)'; g.fillRect(0, 0, w, 12);
-  text(g, 'GROWTH', 4, 3, p.main, 1);
-  text(g, 'ITER ' + program.iter, w - 4, 3, p.dim, 1, 'right');
+const P3_COLS = 30, P3_ROWS = 10;
 
-  if (run.error) {
-    text(g, run.error, w / 2, h / 2 - 14, p.bright, 1, 'center');
-    text(g, 'CHECK THE RULES', w / 2, h / 2 - 2, p.dim, 1, 'center');
-    return;
-  }
-
-  if (run.active) {
-    const cols = 30, rows = 5;
-    const pos = Math.floor(run.p * run.total);
-    const start = clamp(pos - Math.floor(cols * rows / 2), 0, Math.max(0, run.total - cols * rows));
-    for (let r = 0; r < rows; r++) {
-      const y = 24 + r * 9;
-      const line = run.str.slice(start + r * cols, start + (r + 1) * cols);
-      text(g, line, 6, y, p.main, 1);
-      if (pos >= start + r * cols && pos < start + (r + 1) * cols) {
-        const c = pos - (start + r * cols);
+function p3ButtonRect() {
+  const w = MONITORS.p3.screen.w;
+  return ui.appsLive
+    ? { x: 34, y: 46, w: w - 68, h: 24 }
+    : { x: 34, y: 40, w: w - 68, h: 30 };
+}
+function wrappedRun() {
+  if (run.wrap && run.wrap.str === run.str) return run.wrap.lines;
+  const lines = [];
+  for (let i = 0; i < run.str.length; i += P3_COLS) lines.push(run.str.slice(i, i + P3_COLS));
+  run.wrap = { str: run.str, lines };
+  return lines;
+}
+function p3MaxScroll() {
+  return Math.max(0, wrappedRun().length - P3_ROWS);
+}
+function drawP3String(g, p, w, h, cursor) {
+  const lines = wrappedRun();
+  const max = Math.max(0, lines.length - P3_ROWS);
+  run.scroll = clamp(run.scroll, 0, max);
+  for (let r = 0; r < P3_ROWS; r++) {
+    const y = 17 + r * 9;
+    const idx = run.scroll + r;
+    if (idx >= lines.length) break;
+    text(g, lines[idx], 4, y, p.main, 1);
+    if (cursor !== null) {
+      const pos = Math.floor(cursor);
+      const line = Math.floor(pos / P3_COLS), col = pos % P3_COLS;
+      if (line === idx && pos < run.str.length) {
         g.fillStyle = p.bright;
-        g.fillRect(6 + c * 6, y - 1, 5, 9);
+        g.fillRect(4 + col * 6, y - 1, 5, 9);
         g.fillStyle = p.glass;
-        text(g, run.str[pos] || ' ', 6 + c * 6, y, p.glass, 1);
+        text(g, run.str[pos] || ' ', 4 + col * 6, y, p.glass, 1);
       }
     }
+  }
+  // scrollbar
+  const trackY = 112, trackH = 12, trackX = w - 6;
+  g.fillStyle = p.dim;
+  g.fillRect(trackX, trackY, 1, trackH);
+  if (max > 0) {
+    const span = P3_ROWS / lines.length;
+    const thumbH = Math.max(3, Math.round(trackH * span));
+    const thumbY = trackY + Math.round((trackH - thumbH) * (run.scroll / max));
+    g.fillStyle = p.main;
+    g.fillRect(trackX - 1, thumbY, 3, thumbH);
+  }
+}
+
+function drawP3(t) {
+  const m = MONITORS.p3, p = m.phos;
+  if (lodActive()) {
+    drawLodScreen(m, run.error ? 'ERROR' : run.active ? Math.round(run.p * 100) + 'PCT' : (run.done && run.str) ? 'FINAL' : 'EXECUTE');
+    return;
+  }
+  const g = beginScreen(m);
+  const w = m.screen.w, h = m.screen.h;
+  g.fillStyle = 'rgba(90,55,10,.20)'; g.fillRect(0, 0, w, 12);
+  const done = run.done && run.str && run.last && !run.last.error;
+  text(g, done ? 'FINAL' : 'GROWTH', 4, 3, p.main, 1);
+  text(g, run.str ? run.str.length + ' SYM' : 'ITER ' + program.iter, w - 4, 3, p.dim, 1, 'right');
+
+  if (run.active) {
+    const pos = run.p * run.total;
+    const line = Math.floor(pos / P3_COLS);
+    const max = Math.max(0, wrappedRun().length - P3_ROWS);
+    run.scroll = clamp(line - 4, 0, max);
+    drawP3String(g, p, w, h, pos);
     const barW = w - 24;
     g.strokeStyle = p.dim;
-    g.strokeRect(12.5, 76.5, barW, 5);
+    g.strokeRect(12.5, h - 14.5, barW, 5);
     g.fillStyle = p.main;
-    g.fillRect(14, 78, Math.round((barW - 3) * run.p), 2);
-    text(g, pos + '/' + run.total, w / 2, 88, p.dim, 1, 'center');
-    text(g, 'SYMBOLS', w / 2, 98, p.dim, 1, 'center');
+    g.fillRect(14, h - 13, Math.round((barW - 3) * run.p), 2);
+    endScreen();
     return;
   }
 
-  // idle / done
-  const done = run.done && run.last;
-  const b = { x: 34, y: done ? 30 : (ui.appsLive ? 46 : 40), w: w - 68, h: done ? 16 : (ui.appsLive ? 24 : 30) };
-  const hot = editor.hover === 'grow' || editor.hover === 'grow2';
+  if (done) {
+    drawP3String(g, p, w, h, null);
+    if (p3MaxScroll() > 0) text(g, 'SCROLL', 4, h - 9, p.dim, 1);
+    endScreen();
+    return;
+  }
+
+  if (run.error) {
+    text(g, run.error, w / 2, 22, p.bright, 1, 'center');
+    text(g, 'CHECK THE RULES', w / 2, 33, p.dim, 1, 'center');
+  }
+
+  const b = p3ButtonRect();
+  const hot = editor.hover === 'grow';
   g.strokeStyle = hot ? p.bright : p.main;
+  g.lineWidth = 1;
   g.strokeRect(b.x + .5, b.y + .5, b.w - 1, b.h - 1);
   if (hot) { g.fillStyle = 'rgba(255,230,184,.08)'; g.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
-  text(g, done ? 'RUN AGAIN' : 'EXECUTE', b.x + b.w / 2, b.y + (done ? 5 : (ui.appsLive ? 8 : 11)), hot ? p.bright : p.main, done ? 1 : 2, 'center');
+  text(g, 'EXECUTE', b.x + b.w / 2, b.y + (ui.appsLive ? 8 : 11), hot ? p.bright : p.main, 2, 'center');
 
-  if (done) {
-    text(g, run.last.symbols + ' SYMBOLS', w / 2, 56, p.main, 1, 'center');
-    text(g, run.last.segments + ' SEGMENTS', w / 2, 68, p.dim, 1, 'center');
-    text(g, 'DONE', w / 2, 84, p.bright, 1, 'center');
-    text(g, 'CLICK TO RUN AGAIN', w / 2, 96, p.dim, 1, 'center');
-  } else if (!ui.appsLive) {
-    text(g, 'PRESS IT', w / 2, 86, p.dim, 1, 'center');
-  } else {
-    text(g, 'READY', w / 2, 86, p.dim, 1, 'center');
-    text(g, program.axiom + '  ' + ruleList().length + ' RULES', w / 2, 98, p.dim, 1, 'center');
+  if (!run.error) {
+    if (!ui.appsLive) text(g, 'PRESS IT', w / 2, 86, p.dim, 1, 'center');
+    else text(g, 'READY  ' + ruleList().length + ' RULES', w / 2, 88, p.dim, 1, 'center');
   }
+  endScreen();
 }
 
 // ---- P4: trace and legend -------------------------------------------------
@@ -1044,10 +1247,11 @@ const LEGEND = [
 ];
 
 function drawP4(t) {
-  const m = MONITORS.p4, g = m.g, p = m.phos;
+  const m = MONITORS.p4, p = m.phos;
   if (!ui.appsLive) { drawArrowScreen(m, 'left', t); return; }
+  if (lodActive()) { drawLodScreen(m, 'TRACE'); return; }
+  const g = beginScreen(m);
   const w = m.screen.w, h = m.screen.h;
-  g.fillStyle = p.glass; g.fillRect(0, 0, w, h);
   g.fillStyle = 'rgba(50,60,80,.25)'; g.fillRect(0, 0, w, 12);
   text(g, 'TRACE', 4, 3, p.main, 1);
   text(g, 'S' + program.iter, w - 4, 3, p.dim, 1, 'right');
@@ -1069,10 +1273,7 @@ function drawP4(t) {
     text(g, row[0], 4, yy, p.main, 1);
     text(g, row[1], 40, yy, p.dim, 1);
   });
-}
-
-function drawScreens(t) {
-  drawP1(t); drawP3(t); drawP4(t);
+  endScreen();
 }
 
 /* ---------------------------------------------------------------------------
@@ -1084,109 +1285,141 @@ const ui = {
   mouse: { x: W / 2, y: H / 2, down: false, visible: false, drag: null },
   hover: null,
   lesson: -1,
-  stage: 'intro',       // intro | play | done | free
+  stage: 'intro',       // intro | play | free
   execBase: 0,
   appsLive: false,
   live: false,
-  started: false
+  started: false,
+  passed: [],
+  cardHover: -1
 };
 
 const LESSONS = [
   {
-    title: 'ONE LETTER',
+    title: 'A LINE',
     preset: PRESETS.line,
     focus: 'p1',
-    body: 'An L-system is a string plus a pen. The axiom is the string it starts with. F means: step forward and draw. Every other letter is just a symbol waiting to be rewritten.',
+    body: 'A LINE IS A STRING OF DRAWING SYMBOLS.\n' +
+          '~F~ MEANS: STEP FORWARD AND DRAW.\n' +
+          'THE AXIOM IS THE STRING THE MACHINE STARTS WITH.\n' +
+          'HERE IT IS JUST ~F~, SO THE RESULT IS ONE SEGMENT.\n' +
+          'THIS IS ALL A LINE IS.',
     task: 'PRESS EXECUTE',
-    done: 'One step, one line. The pen begins at the foot of the monitor and points up. That string is the entire program.',
     check: () => true
   },
   {
-    title: 'TURN',
+    title: 'TURNS',
     preset: PRESETS.square,
     focus: 'p1',
-    body: '+ turns the pen left by the angle, - turns it right. Four steps and four 90 degree turns close a square. Nothing is remembered except position and heading.',
+    body: 'A TURN CHANGES THE PEN HEADING WITHOUT DRAWING.\n' +
+          '~+~ TURNS LEFT BY ANGLE.  ~-~ TURNS RIGHT.\n' +
+          'FOUR STEPS AND FOUR 90 DEGREE TURNS CLOSE A SQUARE.\n' +
+          'TURNS AND STEPS BALANCE OUT; NOTHING ELSE IS REMEMBERED.\n' +
+          'THIS IS ALL A TURN IS.',
     task: 'PRESS EXECUTE',
-    done: 'A closed shape is only steps and turns that balance out. Change the angle and it stops closing; change it back and the square returns.',
     check: () => true
   },
   {
-    title: 'REWRITE',
+    title: 'REWRITING',
     preset: { ...PRESETS.koch, iter: 1 },
     focus: 'p1',
-    body: 'Now the trick. At every iteration, every symbol is replaced at once, simultaneously. The rule is applied to its own output, so detail appears at every scale. Here a triangle becomes a snowflake.',
+    body: 'REWRITING IS REPLACING ONE SYMBOL WITH A STRING.\n' +
+          'AT EVERY ITERATION, EVERY SYMBOL IS REPLACED AT ONCE.\n' +
+          'THE RULE IS APPLIED TO ITS OWN OUTPUT.\n' +
+          'THAT IS WHERE DETAIL AT EVERY SCALE COMES FROM.\n' +
+          '~F -> F+F--F+F~ TURNS A TRIANGLE INTO A SNOWFLAKE.\n' +
+          'THIS IS ALL REWRITING IS.',
     task: 'RAISE ITER TO 3 OR MORE, THEN EXECUTE',
-    done: 'Same rule, applied to itself. That is self-similarity: the shape is built from smaller copies of the shape.',
     check: p => p.iter >= 3
   },
   {
-    title: 'BRANCH',
+    title: 'BRANCHES',
     preset: PRESETS.branch,
     focus: 'p1',
-    body: '[ saves the pen position and heading; ] puts them back. Whatever happens inside a bracket leaves the rest of the drawing untouched. That is all a branch is.',
+    body: 'A BRANCH IS A PEN YOU CAN PUT DOWN AND PICK UP AGAIN.\n' +
+          '~[~ PUTS THE PEN DOWN AND STARTS A SIDE STEM.\n' +
+          '~]~ PICKS THE OLD PEN BACK UP AND CARRIES ON.\n' +
+          'SO ~F[+F]F~ DRAWS A STEM, A SIDE SHOOT, THEN THE STEM AGAIN.\n' +
+          'THE BRACKETED PART CANNOT DISTURB THE REST.\n' +
+          'THIS IS ALL A BRANCH IS.',
     task: 'PRESS EXECUTE',
-    done: 'Branches are saved pens. A tree is a line that keeps putting down copies of itself and walking away.',
     check: () => true
   },
   {
-    title: 'VARIABLE',
+    title: 'VARIABLES',
     preset: PRESETS.tree,
     focus: 'p1',
-    body: 'X draws nothing. It exists only to be rewritten, a bud that makes a new branch every generation. F draws. The split between what draws and what merely grows is the whole design.',
+    body: 'A VARIABLE IS A SYMBOL THAT DRAWS NOTHING.\n' +
+          '~X~ EXISTS ONLY TO BE REWRITTEN. IT IS A BUD.\n' +
+          '~F~ DRAWS.  ~X~ DOES NOT.\n' +
+          'REPLACE ~X~ WITH A BRANCH AND THE BUD BECOMES GROWTH.\n' +
+          'THE SPLIT BETWEEN DRAWING AND GROWING IS THE DESIGN.\n' +
+          'THIS IS ALL A VARIABLE IS.',
     task: 'PRESS EXECUTE',
-    done: 'That is the tree from the beginning of the primer. You have just rebuilt it from one letter.',
     check: () => true
   },
   {
     title: 'TAPER',
     preset: { ...PRESETS.fern, taper: 1 },
     focus: 'p1',
-    body: 'Real branches are shorter than their parents. TAPER shortens the step at every bracket level. It is not part of the grammar: it is a rule of the interpreter, and it is yours to set.',
+    body: 'TAPER SHORTENS EACH STEP AT EVERY BRACKET LEVEL.\n' +
+          'IT BELONGS TO THE INTERPRETER, NOT THE GRAMMAR.\n' +
+          '~0.80~ MAKES A BRANCH A FIFTH SHORTER THAN ITS PARENT.\n' +
+          'SAME STRING, DIFFERENT PLANT.\n' +
+          'GRAMMAR AND INTERPRETATION ARE SEPARATE LAYERS.\n' +
+          'THIS IS ALL TAPER IS.',
     task: 'SET TAPER TO 0.85 OR LESS, THEN EXECUTE',
-    done: 'The same string, a different plant. Grammar and interpretation are separate layers; this is the layer that makes it look alive.',
     check: p => p.taper <= .85
   }
 ];
 
-const FREE_HINT = '1-6 PRESETS  ENTER EXECUTE  ? HELP  R RELOAD';
+const FREE_HINT = '1-6 PRESETS  ENTER EXECUTE  ? HELP  R REDRAW';
 
 function currentLesson() { return LESSONS[ui.lesson] || null; }
 function currentHint() {
   if (ui.stage === 'free') return FREE_HINT;
-  if (ui.stage === 'done') return '';
   const l = currentLesson();
-  return l ? l.task : '';
+  if (!l) return '';
+  if (!run.active && ui.passed[ui.lesson]) {
+    return run.done && run.str
+      ? 'SCROLL WHEEL   L LECTURE   THEN NEXT'
+      : 'DONE   L LECTURE   THEN NEXT';
+  }
+  if (run.done && run.str) return 'SCROLL THE STRING   L LECTURE';
+  return l.task + '   L LECTURE';
 }
 
-function showCard(title, body, cta, color, onClose) {
-  ui.card = { title, body, cta, color: color || '#3dff88', onClose };
-  if (ui.refitCard && camera.box) {
-    const m = cardMetrics(ui.card);
-    camera.fitBox(camera.box, null, m.y - 12);
-  }
+/* ---- cards ---------------------------------------------------------------
+   A card is a lecture, not a reward: it stays until the reader closes it,
+   and every lesson card carries BACK / NEXT / CLOSE. Enter never dismisses a
+   card, so the reader cannot skip it by reflex.
+   -------------------------------------------------------------------------- */
+function showCard(title, body, color, buttons, opts) {
+  const list = (buttons && buttons.length) ? buttons : [{ label: 'CLOSE', fn: null }];
+  ui.card = {
+    title, body, color: color || '#3dff88',
+    buttons: list,
+    enter: opts && typeof opts.enter === 'number' ? opts.enter : -1
+  };
+  ui.cardHover = -1;
   sClick();
 }
-function showCardSoon(title, body, cta, color, onClose, delay) {
-  ui.pending = { title, body, cta, color, onClose, at: now() + (delay || 1.4) };
+function showCardSoon(title, body, color, buttons, delay, opts) {
+  ui.pending = { title, body, color, buttons, at: now() + (delay || 1.4), opts };
 }
 function dismissCard() {
   if (!ui.card) return;
   const c = ui.card;
   ui.card = null;
-  if (ui.refitCard && camera.box) camera.fitBox(camera.box);
+  ui.cardHover = -1;
   sClick();
   if (c.onClose) c.onClose();
 }
 
-function startLesson(i) {
+function startLesson(i, opts) {
+  if (i >= LESSONS.length) { startFree(); return; }
+  if (i < 0) i = 0;
   ui.lesson = i;
-  if (i >= LESSONS.length) {
-    ui.stage = 'free';
-    ui.appsLive = true;
-    camera.overview();
-    showCard('FREE PLAY', 'The machine is yours. 1 TREE  2 KOCH  3 SIERPINSKI  4 HILBERT  5 DRAGON  6 BUSH. Or write your own rules on P1. Nothing is hidden: every symbol and every parameter is on the glass. Press ? for the reference.', 'CLOSE', '#dfe9ff', null);
-    return;
-  }
   const l = LESSONS[i];
   loadProgram(l.preset);
   run.done = false; run.active = false; run.str = ''; run.last = null; run.error = '';
@@ -1195,36 +1428,126 @@ function startLesson(i) {
   ui.stage = 'play';
   ui.appsLive = true;
   ui.focus = null;
-  ui.refitCard = false;
   camera.box = null;
   camera.overview();
-  showCard(l.title, l.body, 'BEGIN', MONITORS[l.focus].phos.main, () => {
-    ui.focus = l.focus;
-    camera.focus(l.focus);
-  });
+  if (!opts || opts.card !== false) openLessonCard(i);
   live.textContent = 'Lesson ' + (i + 1) + ': ' + l.title;
+  saveSessionSoon();
+}
+function openLessonCard(i) {
+  const l = LESSONS[i];
+  const buttons = [];
+  if (i > 0) buttons.push({ label: '< BACK', fn: () => startLesson(i - 1) });
+  buttons.push(i < LESSONS.length - 1
+    ? { label: 'NEXT >', fn: () => startLesson(i + 1) }
+    : { label: 'FREE PLAY >', fn: () => startFree() });
+  buttons.push({ label: 'CLOSE', fn: null });
+  const done = ui.passed[i] ? '\n\nEXERCISE DONE.' : '';
+  showCard(l.title, l.body + done, MONITORS[l.focus].phos.main, buttons);
+}
+function startFree() {
+  ui.lesson = LESSONS.length;
+  ui.stage = 'free';
+  ui.appsLive = true;
+  ui.focus = null;
+  ui.live = false;
+  camera.box = null;
+  camera.overview();
+  showCard('FREE PLAY',
+    'THE MACHINE IS YOURS.\n' +
+    '1 TREE   2 KOCH   3 SIERPINSKI\n' +
+    '4 HILBERT   5 DRAGON   6 BUSH\n' +
+    'OR WRITE YOUR OWN RULES ON P1.\n' +
+    'DRAG A MONITOR BY ITS BEZEL TO MOVE IT.\n' +
+    '? OPENS THE REFERENCE. R CLEARS THE DRAWING WITHOUT LOSING YOUR WORK.',
+    '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
+  saveSessionSoon();
+}
+
+/* ---- session -------------------------------------------------------------
+   Reloading should not cost the reader their place. The program, lesson,
+   exercise marks and monitor layout survive a refresh; R only clears the
+   current drawing. Shift+R starts over.
+   -------------------------------------------------------------------------- */
+function moveMonitor(m, dx, dy) {
+  m.screen.x = clamp(m.screen.x + dx, -40, WORLD.w - m.screen.w + 40);
+  m.screen.y = clamp(m.screen.y + dy, 480, FLOOR_Y - 100);
+  m.cx = m.screen.x + m.screen.w / 2;
+  m.cy = m.screen.y + m.screen.h / 2;
+}
+function resetMonitors() {
+  for (const m of Object.values(MONITORS)) {
+    m.screen.x = m.home.x; m.screen.y = m.home.y;
+    m.cx = m.screen.x + m.screen.w / 2;
+    m.cy = m.screen.y + m.screen.h / 2;
+  }
+}
+
+const SESSION_KEY = 'lsys-primer-v3';
+let saveTimer = 0;
+function saveSession() {
+  if (ui.stage === 'intro') return;
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      v: 3,
+      program: cloneProgram(program),
+      lesson: ui.lesson,
+      passed: ui.passed.slice(0, LESSONS.length),
+      stage: ui.stage === 'free' ? 'free' : 'play',
+      live: !!ui.live,
+      monitors: Object.fromEntries(Object.entries(MONITORS).map(([id, m]) => [id, { x: m.screen.x, y: m.screen.y }]))
+    }));
+  } catch (e) { /* private mode, quota, file:// quirks: not worth a dialog */ }
+}
+function saveSessionSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveSession, 250);
+}
+function restoreSession() {
+  let d;
+  try { d = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (e) { return false; }
+  if (!d || d.v !== 3 || !d.program) return false;
+  Object.assign(program, cloneProgram(d.program));
+  ui.passed = Array.isArray(d.passed) ? d.passed.slice(0, LESSONS.length) : [];
+  ui.lesson = Number.isInteger(d.lesson) ? d.lesson : 0;
+  ui.stage = (d.stage === 'free' || ui.lesson >= LESSONS.length) ? 'free' : 'play';
+  ui.appsLive = true;
+  ui.live = !!d.live;
+  if (d.monitors) {
+    for (const [id, pos] of Object.entries(d.monitors)) {
+      const m = MONITORS[id];
+      if (m && pos) {
+        m.screen.x = clamp(pos.x, -40, WORLD.w - m.screen.w + 40);
+        m.screen.y = clamp(pos.y, 480, FLOOR_Y - 100);
+        m.cx = m.screen.x + m.screen.w / 2;
+        m.cy = m.screen.y + m.screen.h / 2;
+      }
+    }
+  }
+  ui.execBase = run.executions;
+  camera.overview();
+  if (ui.live) renderInstant();
+  return true;
 }
 
 function onRunComplete() {
   if (ui.stage === 'intro') {
     ui.stage = 'introDone';
-    showCardSoon('THE MACHINE', 'That was an L-system: a string rewritten by rules, then walked like a pen. Six generations turned a single letter into a tree. Now let us take it apart.', 'CONTINUE', '#ffb648', () => {
-      startLesson(0);
-    }, 1.6);
+    showCardSoon('THE MACHINE',
+      'THAT WAS AN L-SYSTEM: A STRING REWRITTEN BY RULES, THEN WALKED LIKE A PEN.\n' +
+      'SIX GENERATIONS TURNED A SINGLE LETTER INTO A TREE.\n' +
+      'NOW LET US TAKE IT APART.',
+      '#ffb648', [{ label: 'CONTINUE', fn: () => startLesson(0) }], 1.6);
     return;
   }
   if (ui.stage !== 'play') return;
   const l = currentLesson();
   if (!l) return;
-  if (!l) return;
   if (run.executions > ui.execBase && !run.error && l.check(program)) {
-    ui.stage = 'done';
-    ui.refitCard = true;
-    const last = ui.lesson >= LESSONS.length - 1;
-    showCardSoon('GOOD', l.done, last ? 'FINISH' : 'NEXT', '#3dff88', () => {
-      if (last) startLesson(LESSONS.length);
-      else startLesson(ui.lesson + 1);
-    }, 1.5);
+    if (!ui.passed[ui.lesson]) {
+      ui.passed[ui.lesson] = true;
+      saveSessionSoon();
+    }
   }
 }
 
@@ -1254,8 +1577,15 @@ function drawHUD(t) {
   ctx.fillRect(0, 15, W, 1);
   text(ctx, 'L-SYSTEM PRIMER', 8, 4, '#5f8f78', 1);
   const l = currentLesson();
-  const label = ui.stage === 'free' ? 'FREE PLAY' : (l ? 'LESSON ' + (ui.lesson + 1) + '/' + LESSONS.length + '  ' + l.title : '');
-  text(ctx, label, W - 8, 4, '#5f8f78', 1, 'right');
+  const label = ui.stage === 'free' ? 'FREE PLAY'
+    : (l ? 'LESSON ' + (ui.lesson + 1) + '/' + LESSONS.length + '  ' + l.title + (ui.passed[ui.lesson] ? '  DONE' : '') : '');
+  const lw = textWidth(label);
+  ui.lessonRect = { x: W - 8 - lw, y: 1, w: lw + 4, h: 13 };
+  if (ui.hoverLesson) {
+    ctx.fillStyle = 'rgba(95,143,120,.18)';
+    ctx.fillRect(ui.lessonRect.x, ui.lessonRect.y, ui.lessonRect.w, ui.lessonRect.h);
+  }
+  text(ctx, label, W - 8, 4, ui.hoverLesson ? '#c8e6d5' : '#5f8f78', 1, 'right');
 
   // bottom inventory (hidden while a card is up)
   if (ui.card) { ctx.restore(); return; }
@@ -1301,29 +1631,62 @@ function drawEmergence(t) {
   const p = MONITORS.p3.phos;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const g = ctx.createRadialGradient(ORIGIN.x, ORIGIN.y, 2, ORIGIN.x, ORIGIN.y, 70);
+  const o = p3Origin();
+  const g = ctx.createRadialGradient(o.x, o.y, 2, o.x, o.y, 70);
   g.addColorStop(0, p.bloom + '.10)');
   g.addColorStop(1, p.bloom + '0)');
   ctx.fillStyle = g;
-  ctx.fillRect(ORIGIN.x - 70, ORIGIN.y - 70, 140, 140);
+  ctx.fillRect(o.x - 70, o.y - 70, 140, 140);
   ctx.restore();
 }
 
 /* ---- card ---------------------------------------------------------------- */
+function cardLines(c) {
+  return String(c.body).split('\n');
+}
 function cardMetrics(c) {
-  const lines = wrap(c.body, 64);
-  const h = 46 + lines.length * 11 + 20;
-  return { lines, w: 430, h, x: 18, y: H - h - 16 };
+  const lines = cardLines(c);
+  const w = 500;
+  const h = 34 + lines.length * 11 + 26;
+  return { lines, w, h, x: 14, y: H - h - 14 };
+}
+function cardButtonRects(c, met) {
+  const rects = [];
+  let x = met.x + met.w - 14;
+  for (let i = c.buttons.length - 1; i >= 0; i--) {
+    const b = c.buttons[i];
+    const bw = textWidth(b.label) + 14;
+    x -= bw;
+    rects[i] = { x, y: met.y + met.h - 22, w: bw, h: 13 };
+    x -= 8;
+  }
+  return rects;
+}
+function drawRichLine(g, line, x, y, base, hot) {
+  let px = x, on = false;
+  const dark = '#04160c';
+  for (const ch of line) {
+    if (ch === '~') { on = !on; continue; }
+    if (on) {
+      g.fillStyle = hot;
+      g.fillRect(px - 1, y - 1, 7, 9);
+      text(g, ch, px, y, dark, 1);
+    } else {
+      text(g, ch, px, y, base, 1);
+    }
+    px += 6;
+  }
 }
 function drawCard(t) {
   const c = ui.card;
   if (!c) return;
+  const met = cardMetrics(c);
+  const { lines, w, h, x, y } = met;
   const pad = 14;
-  const { lines, w, h, x, y } = cardMetrics(c);
   ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,.35)';
-  ctx.fillRect(x + 4, y + 4, w, h);
-  ctx.fillStyle = 'rgba(3,6,5,.95)';
+  ctx.fillStyle = 'rgba(0,0,0,.45)';
+  ctx.fillRect(x + 5, y + 5, w, h);
+  ctx.fillStyle = 'rgba(3,6,5,.97)';
   ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = c.color;
   ctx.globalAlpha = .75;
@@ -1334,10 +1697,24 @@ function drawCard(t) {
   ctx.fillRect(x + 1, y + 1, w - 2, 1);
   ctx.globalAlpha = 1;
   text(ctx, c.title, x + pad, y + 11, c.color, 1);
-  lines.forEach((ln, i) => text(ctx, ln, x + pad, y + 29 + i * 11, '#dcebe2', 1));
-  const blink = Math.sin(t * 4) > -.2;
-  if (blink) text(ctx, c.cta + '  >', x + w - pad, y + h - 14, c.color, 1, 'right');
+  lines.forEach((ln, i) => drawRichLine(ctx, ln, x + pad, y + 29 + i * 11, '#dcebe2', c.color));
+  const rects = cardButtonRects(c, met);
+  c.buttons.forEach((b, i) => {
+    const r = rects[i];
+    const hot = ui.cardHover === i;
+    ctx.strokeStyle = hot ? c.color : 'rgba(120,150,135,.5)';
+    ctx.strokeRect(r.x + .5, r.y + .5, r.w - 1, r.h - 1);
+    if (hot) {
+      ctx.fillStyle = c.color;
+      ctx.globalAlpha = .12;
+      ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+      ctx.globalAlpha = 1;
+    }
+    text(ctx, b.label, r.x + 7, r.y + 3, hot ? c.color : '#a8c0b2', 1);
+  });
   ctx.restore();
+  ui.cardRects = rects;
+  ui.cardMet = met;
 }
 
 /* ---- cursor -------------------------------------------------------------- */
@@ -1368,8 +1745,19 @@ function screenHit(m, world) {
          world.y >= m.screen.y && world.y <= m.screen.y + m.screen.h;
 }
 function monitorAt(world) {
-  for (const id of ['p3', 'p1', 'p4']) {
+  for (let i = zorder.length - 1; i >= 0; i--) {
+    const id = zorder[i];
     if (screenHit(MONITORS[id], world)) return id;
+  }
+  return null;
+}
+function monitorFrameAt(world) {
+  for (let i = zorder.length - 1; i >= 0; i--) {
+    const id = zorder[i];
+    const m = MONITORS[id], s = m.screen, pad = m.bezel + 8;
+    if (screenHit(m, world)) continue;
+    if (world.x >= s.x - pad && world.x <= s.x + s.w + pad &&
+        world.y >= s.y - pad && world.y <= s.y + s.h + pad) return id;
   }
   return null;
 }
@@ -1395,14 +1783,33 @@ function hitP1(local) {
   if (inRect(EDIT_LAYOUT.live, local)) return 'live';
   return null;
 }
-function hitP3() { return 'execute'; }
+function hitP3(local) {
+  if (lodActive() || run.active || (run.done && run.str)) return null;
+  return inRect(p3ButtonRect(), local) ? 'execute' : null;
+}
 function hitP4() { return null; }
 
 /* ---- pointer ------------------------------------------------------------- */
 function updateHover(world) {
   ui.hover = null;
   editor.hover = null;
-  if (ui.card) { ui.hover = 'card'; return; }
+  ui.hoverLesson = false;
+  if (ui.card) {
+    ui.hover = 'card';
+    const p = { x: ui.mouse.x, y: ui.mouse.y };
+    const rects = cardButtonRects(ui.card, cardMetrics(ui.card));
+    ui.cardHover = -1;
+    for (let i = 0; i < rects.length; i++) if (inRect(rects[i], p)) ui.cardHover = i;
+    ui.hover = ui.cardHover >= 0 ? 'card' : null;
+    return;
+  }
+  if (ui.lessonRect && inRect(ui.lessonRect, { x: ui.mouse.x, y: ui.mouse.y }) && ui.stage === 'play' && ui.lesson >= 0) {
+    ui.hoverLesson = true;
+    ui.hover = 'lesson';
+    return;
+  }
+  const frameId = monitorFrameAt(world);
+  if (frameId) { ui.hover = 'monitor'; return; }
   const id = monitorAt(world);
   if (!id) return;
   if (!ui.appsLive && id !== 'p3') return;   // nothing to press on the side screens yet
@@ -1410,24 +1817,62 @@ function updateHover(world) {
   if (ui.focus !== id) return;
   const local = screenLocal(MONITORS[id], world);
   if (id === 'p1') editor.hover = hitP1(local);
-  else if (id === 'p3') editor.hover = 'grow';
+  else if (id === 'p3') editor.hover = hitP3(local) === 'execute' ? 'grow' : null;
+}
+
+function handleCardClick(p) {
+  if (!ui.card) return;
+  const rects = cardButtonRects(ui.card, cardMetrics(ui.card));
+  for (let i = 0; i < rects.length; i++) {
+    if (inRect(rects[i], p)) {
+      const fn = ui.card.buttons[i].fn;
+      sClick();
+      if (fn) fn(); else dismissCard();
+      return;
+    }
+  }
 }
 
 function handlePointerDown(world, screenPt) {
-  if (ui.card) { dismissCard(); return; }
+  if (ui.card) { ui.mouse.drag.mode = 'none'; handleCardClick(screenPt); return; }
+  if (ui.stage === 'play' && ui.lessonRect && inRect(ui.lessonRect, screenPt) &&
+      ui.lesson >= 0 && ui.lesson < LESSONS.length) {
+    openLessonCard(ui.lesson); return;
+  }
   const inv = inventoryAt(screenPt);
   if (inv) {
+    ui.mouse.drag.mode = 'none';
+    bringToFront(inv);
     if (ui.focus !== inv) { ui.focus = inv; camera.focus(inv); sClick(); }
+    return;
+  }
+  const frameId = monitorFrameAt(world);
+  if (frameId) {
+    initAudio();
+    bringToFront(frameId);
+    ui.mouse.drag.mode = 'monitor';
+    ui.mouse.drag.id = frameId;
+    ui.mouse.drag.world = world;
     return;
   }
   const id = monitorAt(world);
   if (id) {
+    ui.mouse.drag.mode = 'screen';
     if (!ui.appsLive && id !== 'p3') return;
     initAudio();
-    if (ui.focus !== id) { ui.focus = id; camera.focus(id); sClick(); return; }
+    bringToFront(id);
     const local = screenLocal(MONITORS[id], world);
+    // A control under the pointer acts on the first click; bare glass only
+    // brings the monitor into focus.
+    const control = id === 'p1' ? hitP1(local) : hitP3(local);
+    if (control) {
+      if (ui.focus !== id) { ui.focus = id; camera.focus(id); }
+      if (id === 'p1') handleP1(local);
+      else if (control === 'execute') execute();
+      return;
+    }
+    if (ui.focus !== id) { ui.focus = id; camera.focus(id); sClick(); return; }
     if (id === 'p1') handleP1(local);
-    else if (id === 'p3') { if (!run.active) execute(); }
     return;
   }
 }
@@ -1462,9 +1907,12 @@ function handleP1(local) {
   if (prm) {
     let v = program[key] + (dir === '+' ? prm.step : -prm.step);
     v = Math.round(v * 100) / 100;
-    program[key] = clamp(v, prm.min, prm.max);
-    invalidate();
+    v = clamp(v, prm.min, prm.max);
     sClick();
+    if (v !== program[key]) {
+      program[key] = v;
+      invalidate();
+    }
   }
 }
 
@@ -1560,31 +2008,61 @@ canvasEl.addEventListener('pointerdown', ev => {
   initAudio();
   const world = camera.toWorld(p.x, p.y);
   ui.mouse.down = true;
-  ui.mouse.drag = { x: p.x, y: p.y, moved: false };
+  ui.mouse.drag = { x: p.x, y: p.y, moved: false, mode: 'camera' };
   handlePointerDown(world, p);
 });
-window.addEventListener('pointerup', () => { ui.mouse.down = false; ui.mouse.drag = null; });
+window.addEventListener('pointerup', () => {
+  const d = ui.mouse.drag;
+  if (d && d.mode === 'monitor') {
+    if (!d.moved) {
+      ui.focus = d.id;
+      camera.focus(d.id);
+      sClick();
+    }
+    saveSessionSoon();
+  }
+  ui.mouse.down = false;
+  ui.mouse.drag = null;
+});
 window.addEventListener('pointermove', ev => {
   if (!ui.mouse.down || !ui.mouse.drag) return;
   const p = toCanvas(ev);
-  const dx = p.x - ui.mouse.drag.x, dy = p.y - ui.mouse.drag.y;
+  const d = ui.mouse.drag;
+  const dx = p.x - d.x, dy = p.y - d.y;
   if (Math.abs(dx) + Math.abs(dy) > 3) {
-    ui.mouse.drag.moved = true;
-    camera.panBy(dx, dy);
-    ui.mouse.drag.x = p.x; ui.mouse.drag.y = p.y;
+    d.moved = true;
+    if (d.mode === 'monitor') {
+      const world = camera.toWorld(p.x, p.y);
+      moveMonitor(MONITORS[d.id], world.x - d.world.x, world.y - d.world.y);
+      d.world = world;
+    } else if (d.mode === 'camera') {
+      camera.panBy(dx, dy);
+    }
+    d.x = p.x; d.y = p.y;
   }
 });
 canvasEl.addEventListener('wheel', ev => {
   ev.preventDefault();
-  camera.zoomBy(ev.deltaY < 0 ? 1.08 : 1 / 1.08);
+  if (ui.card) return;
+  const p = toCanvas(ev);
+  const world = camera.toWorld(p.x, p.y);
+  if (screenHit(MONITORS.p3, world) && run.done && run.str) {
+    run.scroll = clamp(run.scroll + (ev.deltaY < 0 ? -2 : 2), 0, p3MaxScroll());
+    return;
+  }
+  camera.zoomAt(p.x, p.y, ev.deltaY < 0 ? 1.1 : 1 / 1.1);
   sClick();
 }, { passive: false });
 canvasEl.addEventListener('contextmenu', ev => ev.preventDefault());
 
 window.addEventListener('keydown', ev => {
-  if (ev.key === 'm' || ev.key === 'M') { toggleMute(); return; }
+  if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }
   if (ui.card) {
-    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); dismissCard(); }
+    if (ev.key === 'Escape') { dismissCard(); return; }
+    if (ev.key === 'Enter' && ui.card.enter >= 0) {
+      const fn = ui.card.buttons[ui.card.enter].fn;
+      if (fn) fn(); else dismissCard();
+    }
     return;
   }
   if (ui.focus === 'p1' && editor.field) {
@@ -1592,8 +2070,12 @@ window.addEventListener('keydown', ev => {
   }
   if (ev.key === 'Enter') { if (!run.active) execute(); return; }
   if (ev.key === 'r' || ev.key === 'R') {
-    if (ui.lesson >= 0 && ui.lesson < LESSONS.length) startLesson(ui.lesson);
-    else location.reload();
+    if (ev.shiftKey) {
+      try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+      location.reload();
+      return;
+    }
+    if (ui.stage === 'intro') beginIntro(); else resetRun();
     return;
   }
   if (ev.key === 'Escape') {
@@ -1601,14 +2083,20 @@ window.addEventListener('keydown', ev => {
     if (ui.stage === 'free') { ui.focus = null; camera.overview(); }
     return;
   }
+  if ((ev.key === 'l' || ev.key === 'L') && ui.stage === 'play' && ui.lesson >= 0 && ui.lesson < LESSONS.length) {
+    openLessonCard(ui.lesson);
+    return;
+  }
   if ((ev.key === '?' || ev.key === 'h' || ev.key === 'H') && ui.appsLive) {
     showCard('REFERENCE',
-      'GRAMMAR: an axiom and rules. Each iteration rewrites every symbol at once. ' +
-      'TURTLE: F and G draw, + and - turn by ANGLE, [ ] save and restore the pen. ' +
-      'Any other capital letter is a variable. TAPER shortens the step at each bracket. ' +
-      'STEP is milliseconds per symbol; GLOW is how long the bright trail takes to fade. ' +
-      'A finished drawing is scaled to fit the room; nothing else is added.',
-      'CLOSE', '#dfe9ff', null);
+      'GRAMMAR: AN AXIOM AND RULES. EACH ITERATION REWRITES EVERY SYMBOL AT ONCE.\n' +
+      'TURTLE: F AND G DRAW, + AND - TURN BY ANGLE, [ ] SAVE AND RESTORE THE PEN.\n' +
+      'ANY OTHER CAPITAL LETTER IS A VARIABLE.\n' +
+      'TAPER SHORTENS THE STEP AT EACH BRACKET LEVEL.\n' +
+      'STEP IS MILLISECONDS PER SYMBOL.\n' +
+      'GLOW IS HOW LONG THE BRIGHT TRAIL TAKES TO FADE.\n' +
+      'A FINISHED DRAWING IS SCALED TO FIT THE ROOM; NOTHING ELSE IS ADDED.',
+      '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
     return;
   }
   if (ui.stage === 'free' && ev.key >= '1' && ev.key <= '6') {
@@ -1628,7 +2116,19 @@ function beginIntro() {
   ui.stage = 'intro';
   ui.appsLive = false;
   ui.focus = 'p3';
+  camera.box = null;
   camera.overview();
+}
+
+function resetRun() {
+  run.active = false; run.done = false; run.error = '';
+  run.last = null; run.str = ''; run.total = 0; run.placed = null;
+  run.scroll = 0; run.wrap = null;
+  clearPlant();
+  camera.box = null;
+  camera.overview();
+  saveSessionSoon();
+  sThunk();
 }
 function updatePower(dt) {
   const k = 1 - Math.exp(-dt * 6);
@@ -1645,32 +2145,33 @@ function frame() {
   camera.update(dt);
   updateRun(dt);
   updatePower(dt);
-  drawScreens(t);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
   ctx.save();
   camera.apply();
   drawBackdrop(t);
   for (const m of Object.values(MONITORS)) drawPool(m, screenPower[m.phos.id]);
   const smooth = camera.zoom < .95;
   ctx.imageSmoothingEnabled = smooth;
-  ctx.drawImage(plantBase.c, 0, 0);
+  const shift = plantShift();
   ctx.save();
+  ctx.translate(shift.x, shift.y);
+  ctx.drawImage(plantBase.c, -PLANT_PAD.x, -PLANT_PAD.y);
   ctx.globalCompositeOperation = 'lighter';
   ctx.globalAlpha = .85;
-  ctx.drawImage(plantGlow.c, 0, 0);
+  ctx.drawImage(plantGlow.c, -PLANT_PAD.x, -PLANT_PAD.y);
   ctx.restore();
   ctx.imageSmoothingEnabled = false;
   drawDust(t);
-  drawMonitorBody(MONITORS.p1, screenPower.p1, t);
-  drawMonitorBody(MONITORS.p4, screenPower.p4, t);
-  drawMonitorBody(MONITORS.p3, screenPower.p3, t);
+  for (const id of zorder) drawMonitorBody(MONITORS[id], screenPower[id], t);
   drawEmergence(t);
   ctx.restore();
   drawVignette();
   if (ui.pending && t >= ui.pending.at) {
     const p = ui.pending; ui.pending = null;
-    showCard(p.title, p.body, p.cta, p.color, p.onClose);
+    showCard(p.title, p.body, p.color, p.buttons, p.opts);
   }
   drawHUD(t);
   drawCard(t);
@@ -1678,7 +2179,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-window.__P = { camera, run, program, ui, MONITORS, ORIGIN, screenPower, startLesson, execute, showCard, dismissCard, editor, PRESETS, loadProgram,
+window.__P = { camera, run, program, ui, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram, resetMonitors, bringToFront,
   clickWorld(wx, wy) {
     const c = document.getElementById('game');
     const r = c.getBoundingClientRect();
@@ -1692,6 +2193,7 @@ window.__P = { camera, run, program, ui, MONITORS, ORIGIN, screenPower, startLes
     this.clickWorld(m.screen.x + lx, m.screen.y + ly);
   }
 };
-beginIntro();
+fitCanvas();
+if (!restoreSession()) beginIntro();
 requestAnimationFrame(frame);
 })();
