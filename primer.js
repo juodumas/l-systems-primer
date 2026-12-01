@@ -517,6 +517,14 @@ function plantShift() {
   const o = p3Origin();
   return { x: o.x - run.origin.x, y: o.y - run.origin.y };
 }
+function shiftedPlantBox() {
+  if (!run.placed) return null;
+  const sh = plantShift();
+  return {
+    x1: run.placed.box.x1 + sh.x, y1: run.placed.box.y1 + sh.y,
+    x2: run.placed.box.x2 + sh.x, y2: run.placed.box.y2 + sh.y
+  };
+}
 
 // Any edit invalidates the drawing on the growth screen: the final string is
 // kept until the program changes, then the screen goes back to EXECUTE.
@@ -557,7 +565,7 @@ function renderInstant() {
   run.placed = placed; run.origin = p3Origin(); run.scroll = 0; run.wrap = null;
   run.last = { symbols: ex.str.length, segments: geo.drew, length: 0 };
   run.done = true; run.active = false; run.doneAt = now(); run.glowDirty = true;
-  camera.box = placed.box;
+  camera.box = shiftedPlantBox();
   return true;
 }
 
@@ -609,7 +617,7 @@ function execute() {
   run.str = str;
   run.total = str.length;
   run.placed = LSYS.place(geo, p3Origin());
-  camera.box = run.placed.box;
+  camera.box = shiftedPlantBox();
   run.dur = clamp(str.length * program.step / 1000, .25, 12);
   if (program.step === 0) run.dur = .12;
   run.t0 = now();
@@ -650,11 +658,7 @@ function updateRun(dt) {
       const framed = camera.follow;
       camera.follow = false;
       if (framed) {
-        const sh = plantShift();
-        const fb = {
-          x1: run.placed.box.x1 + sh.x, y1: run.placed.box.y1 + sh.y,
-          x2: run.placed.box.x2 + sh.x, y2: run.placed.box.y2 + sh.y
-        };
+        const fb = shiftedPlantBox();
         fb.y2 = Math.max(fb.y2, p3Origin().y + 96);
         camera.fitBox(fb);
       }
@@ -693,14 +697,7 @@ const camera = {
     this.follow = false;
     this.bounds = { x1: -160, y1: -120, x2: WORLD.w + 160, y2: WORLD.h };
     const room = { x1: 18, y1: 654, x2: 722, y2: 902 };
-    let b = this.box;
-    if (!b && run.placed) {
-      const sh = plantShift();
-      b = {
-        x1: run.placed.box.x1 + sh.x, y1: run.placed.box.y1 + sh.y,
-        x2: run.placed.box.x2 + sh.x, y2: run.placed.box.y2 + sh.y
-      };
-    }
+    const b = shiftedPlantBox() || this.box;
     if (b) {
       this.fitBox({
         x1: Math.min(room.x1, b.x1), y1: Math.min(room.y1, b.y1),
@@ -1277,7 +1274,7 @@ function drawP4(t) {
   let y = 17;
   steps.forEach((s, i) => {
     text(g, 'S' + i, 4, y, p.dim, 1);
-    text(g, short(s, 24), 24, y, i === program.iter ? p.bright : p.main, 1);
+    text(g, short(s, 24), 24, y, i === steps.length - 1 ? p.bright : p.main, 1);
     y += 9;
   });
 
@@ -1853,7 +1850,13 @@ function handleCardClick(p) {
 }
 
 function handlePointerDown(world, screenPt) {
-  if (ui.card) { ui.mouse.drag.mode = 'none'; handleCardClick(screenPt); return; }
+  if (ui.card) {
+    if (inRect(cardMetrics(ui.card), screenPt)) {
+      ui.mouse.drag.mode = 'none';
+      handleCardClick(screenPt);
+    }
+    return;
+  }
   if (ui.lessonRect && inRect(ui.lessonRect, screenPt)) {
     if (ui.stage === 'free') {
       ui.mouse.drag.mode = 'none';
@@ -2099,12 +2102,13 @@ window.addEventListener('pointermove', ev => {
 let lastWheelSound = 0;
 canvasEl.addEventListener('wheel', ev => {
   ev.preventDefault();
-  if (ui.card) return;
   const p = toCanvas(ev);
-  const world = camera.toWorld(p.x, p.y);
-  if (screenHit(MONITORS.p3, world) && run.done && run.str) {
-    run.scroll = clamp(run.scroll + (ev.deltaY < 0 ? -2 : 2), 0, p3MaxScroll());
-    return;
+  if (!ui.card) {
+    const world = camera.toWorld(p.x, p.y);
+    if (screenHit(MONITORS.p3, world) && run.done && run.str) {
+      run.scroll = clamp(run.scroll + (ev.deltaY < 0 ? -2 : 2), 0, p3MaxScroll());
+      return;
+    }
   }
   camera.zoomAt(p.x, p.y, ev.deltaY < 0 ? 1.1 : 1 / 1.1);
   const t = now();

@@ -26,9 +26,10 @@ summary instead of pretending to be legible.
 Three monitors, three jobs:
 
 * **P1 / GRAMMAR** - axiom, rule list, and the five interpreter parameters
-  (ANGLE, ITER, STEP, GLOW, TAPER). Click a rule or a value to edit it; type
-  letters, `Tab` to move on, `Enter` to execute. LIVE redraws the current
-  program on every edit, without animating and without counting as a run.
+  (ANGLE, ITER, STEP, GLOW, TAPER). Click the axiom or a rule to edit it, or
+  `?=` to add a new rule; use `-`/`+` to step parameters, `Tab` to move on,
+  `Enter` to execute. LIVE redraws the current program on every edit (up to
+  20k symbols), without animating and without counting as a run.
 * **P3 / GROWTH** - the EXECUTE button, the live symbol stream, the run bar,
   and afterwards the final string. A finished string stays on the glass,
   scrollable with the wheel, until the program changes. Every run sprouts from
@@ -58,20 +59,22 @@ the textbook examples:
 | other A-Z | variable: rewritten, not drawn |
 
 The editor is caps-only: every symbol is a capital letter or a punctuation
-mark, exactly the legend printed on P4. TAPER is not grammar: it is an
-interpreter rule that shortens the step at every bracket level, so `1` is pure
-geometry and `.8` looks like a plant.
+mark, exactly the legend printed on P4. An empty rule erases its symbol
+(standard D0L erasure). TAPER is not grammar: it is an interpreter rule that
+shortens the step at every bracket level, so `1` is pure geometry and `.8`
+looks like a plant.
 
 `?` opens a reference card with the same table. Every run is deterministic:
-STEP is milliseconds per symbol (0 gives an instant drawing), GLOW is how long
+STEP is milliseconds per symbol (0 gives a 0.12s drawing), GLOW is how long
 the bright trail takes to fade. A finished drawing is scaled to fit the room.
 
 ## Lessons and cards
 
-Cards are lectures, not rewards. They stay open until you press CLOSE, and
+Cards are lectures, not rewards. They stay open until you press CLOSE (you can still wheel-zoom and drag outside the card to inspect the monitors), and
 lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus CLOSE. Passing an exercise only marks
 the lesson DONE; it never advances by itself and never opens a card. Press `L`
-or click the lesson name in the top bar to read the lecture again.
+or click the lesson name in the top bar to read the lecture again (or reopen
+the Free Play card in free play).
 
 The six lessons are data. Each object in `LESSONS` has a title, a preset, a
 monitor to focus, body text, a task line, and a check:
@@ -82,7 +85,7 @@ monitor to focus, body text, a task line, and a check:
   preset: { ...PRESETS.koch, iter: 1 },
   focus: 'p1',
   body: 'REWRITING IS REPLACING ONE SYMBOL WITH A STRING.\n...',
-  task: 'RAISE ITER TO 3 OR MORE, THEN EXECUTE',
+  task: 'RAISE ITER TO 3+, THEN EXECUTE',
   check: p => p.iter >= 3
 }
 ```
@@ -99,13 +102,14 @@ The program, current lesson, exercise marks and monitor positions are saved in
 | key | action |
 | --- | ------ |
 | `Enter` | execute (when the grammar editor is not focused) |
-| `L` | reopen the current lecture |
-| `?` / `H` | reference card |
+| `L` | reopen the current lecture (or the Free Play card in free play) |
+| `?` / `H` | reference card (includes RESET LAYOUT) |
+| `0` | reset monitor positions to their default layout |
 | `R` | clear the current drawing; keep program and progress |
 | `Shift+R` | forget the session and restart from the intro |
 | `1`–`6` | free play presets: tree, koch, sierpinski, hilbert, dragon, bush |
 | `M` | mute |
-| `Esc` | leave the editor field / overview |
+| `Esc` | leave the editor field, or return to the room overview |
 | wheel | zoom at the pointer; over a final P3 string, scroll it |
 
 ## Extending
@@ -127,4 +131,4 @@ Debug hook: `window.__P` exposes camera, run state, program, monitors and
 * The grammar alphabet is the fixed turtle above; per-symbol actions were
   deliberately left out. The renderer vocabulary is the one documented on P4.
 * Rule strings are capped at 40 characters, expansions at 160k symbols.
-* Free play presets are keyboard-driven; there is no visible preset menu.
+* Free play presets (`1`–`6`) are keyboard-driven; press `L` or click `FREE PLAY` in the top bar to reopen the list.
