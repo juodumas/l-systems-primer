@@ -1467,17 +1467,15 @@ function drawP4(t) {
       if (hot) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 9); }
       text(g, win.out[i], x, y, hot ? '#04070c' : p.main, 1);
     }
-    if (win.out.length > TRACE.cols * TRACE.rowsNext) {
-      text(g, '..', 4 + (TRACE.cols - 2) * TRACE.pitch, TRACE.nextY + (TRACE.rowsNext - 1) * TRACE.line, p.dim, 1);
-    }
   } else {
     text(g, d.complete ? 'FINAL STRING' : 'TOO BIG TO FINISH', 4, TRACE.nextY, p.bright, 1);
-    text(g, 'EXECUTE DRAWS IT', 4, TRACE.nextY + TRACE.line, p.dim, 1);
+    text(g, 'EXECUTE DRAWS IT', 4, TRACE.nextY + TRACE.line + 3, p.dim, 1);
   }
 
   // footer: the hovered/pinned symbol's rule
   g.fillStyle = p.dim; g.fillRect(4, 95, w - 8, 1);
-  let foot = '? LEGEND', footColor = p.dim;
+  let foot = traceMaxScroll() > 0 ? 'WHEEL SCROLLS  ? LEGEND' : '? LEGEND';
+  let footColor = p.dim;
   if (focus >= 0 && focus < cur.length) {
     const ch = cur[focus];
     const r = program.rules[ch];
