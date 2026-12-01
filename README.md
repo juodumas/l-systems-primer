@@ -35,7 +35,11 @@ Three monitors, three jobs:
   final string. A finished string stays on the glass, scrollable with the
   wheel, until the program changes. Every run sprouts from the top of this
   monitor.
-* **TRACE** - the derivation S0, S1, S2... plus the symbol legend.
+* **TRACE** - a generation inspector: generation k above, generation k+1
+  below. Symbols that carry a rule are bright, literals dim. Hover or click a
+  symbol to invert it and the exact span it becomes, with its rule in the
+  footer. `<` / `>` or the arrow keys step through every generation; the wheel
+  scrolls long strings. The final generation says so and points at EXECUTE.
 
 Screens are named by job, not by model number. The green, amber and white
 phosphor tints are period detail; there is no P2.
@@ -62,7 +66,7 @@ the textbook examples:
 | other A-Z | variable: rewritten, not drawn |
 
 The editor is caps-only: every symbol is a capital letter or a punctuation
-mark, exactly the legend printed on TRACE. An empty rule erases its symbol
+mark, exactly the legend in the reference card. An empty rule erases its symbol
 (standard D0L erasure). TAPER is not grammar: it is an interpreter rule that
 shortens the step at every bracket level, so `1` is pure geometry and `.8`
 looks like a plant.
@@ -122,7 +126,7 @@ The program, current lesson and exercise marks are saved in
   centre, width, step, min, max, format) and a field to `program`; `hitP1`
   derives the hit boxes from the layout.
 * **A different turtle**: `LSYS.turtle()` is pure - string in, segments out.
-  If you change the vocabulary, change `LEGEND` and the reference card text.
+  If you change the vocabulary, change the reference card text.
 * **A new screen**: each app has a `drawP*` function and a `hitP*`; monitor
   positions live in `MONITORS`.
 
@@ -132,6 +136,6 @@ Debug hook: `window.__P` exposes camera, run state, program, monitors and
 ## Known limits
 
 * The grammar alphabet is the fixed turtle above; per-symbol actions were
-  deliberately left out. The renderer vocabulary is the one documented on TRACE.
+  deliberately left out. The renderer vocabulary is the one in the reference card.
 * Rule strings are capped at 40 characters, expansions at 160k symbols.
 * Free play presets (`1`–`6`) are keyboard-driven; press `L` or click `FREE PLAY` in the top bar to reopen the list.

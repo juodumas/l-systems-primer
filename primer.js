@@ -19,7 +19,7 @@
 
    To add a lesson: append to LESSONS. Each needs a preset, a focus monitor,
    body text, a task line, and a check(program). To add a preset: append to
-   PRESETS. To add a symbol: extend LSYS.turtle and the LEGEND array in one
+   PRESETS. To add a symbol: extend LSYS.turtle and the reference card in one
    place each.
    =========================================================================== */
 (() => {
@@ -208,6 +208,108 @@ const FONT_SRC = {
 const FONT = {};
 for (const [ch, rows] of Object.entries(FONT_SRC)) FONT[ch] = rows.split('/').map(r => r.split('').map(c => c === '1'));
 
+// 3x5 bitmap font for lecture cards. Half the pitch of the screen font, so a
+// card covers much less of the room; the monitors keep the 5x7 face.
+const FONT3_SRC = {
+  'A': '010/101/111/101/101',
+  'B': '110/101/110/101/110',
+  'C': '011/100/100/100/011',
+  'D': '110/101/101/101/110',
+  'E': '111/100/110/100/111',
+  'F': '111/100/110/100/100',
+  'G': '011/100/101/101/011',
+  'H': '101/101/111/101/101',
+  'I': '111/010/010/010/111',
+  'J': '001/001/001/101/010',
+  'K': '101/101/110/101/101',
+  'L': '100/100/100/100/111',
+  'M': '101/111/111/101/101',
+  'N': '110/101/101/101/101',
+  'O': '010/101/101/101/010',
+  'P': '110/101/110/100/100',
+  'Q': '010/101/101/110/011',
+  'R': '110/101/110/101/101',
+  'S': '011/100/010/001/110',
+  'T': '111/010/010/010/010',
+  'U': '101/101/101/101/111',
+  'V': '101/101/101/101/010',
+  'W': '101/101/111/111/101',
+  'X': '101/101/010/101/101',
+  'Y': '101/101/010/010/010',
+  'Z': '111/001/010/100/111',
+  '0': '111/101/101/101/111',
+  '1': '010/110/010/010/111',
+  '2': '110/001/010/100/111',
+  '3': '111/001/011/001/111',
+  '4': '101/101/111/001/001',
+  '5': '111/100/110/001/110',
+  '6': '011/100/111/101/111',
+  '7': '111/001/010/010/010',
+  '8': '111/101/111/101/111',
+  '9': '111/101/111/001/110',
+  '.': '000/000/000/000/010',
+  ',': '000/000/000/010/100',
+  ':': '000/010/000/010/000',
+  ';': '000/010/000/010/100',
+  '!': '010/010/010/000/010',
+  '?': '110/001/010/000/010',
+  '-': '000/000/111/000/000',
+  "'": '010/010/000/000/000',
+  '"': '101/101/000/000/000',
+  '/': '001/001/010/100/100',
+  '(': '001/010/010/010/001',
+  ')': '100/010/010/010/100',
+  '+': '000/010/111/010/000',
+  '=': '000/111/000/111/000',
+  '[': '011/010/010/010/011',
+  ']': '110/010/010/010/110',
+  '<': '001/010/100/010/001',
+  '>': '100/010/001/010/100',
+  ' ': '000/000/000/000/000'
+};
+const FONT3 = {};
+for (const [ch, rows] of Object.entries(FONT3_SRC)) FONT3[ch] = rows.split('/').map(r => r.split('').map(c => c === '1'));
+
+function textWidth3(s) {
+  const n = String(s).length;
+  return n ? n * 4 - 1 : 0;
+}
+function text3(g, s, x, y, color = '#dcebe2', align = 'left', alpha = 1) {
+  s = String(s).toUpperCase();
+  if (!s.length) return;
+  let ox = Math.round(x);
+  if (align === 'center') ox = Math.round(x - textWidth3(s) / 2);
+  else if (align === 'right') ox = Math.round(x - textWidth3(s));
+  const oy = Math.round(y);
+  const m = g.getTransform();
+  const path = new Path2D();
+  for (let i = 0; i < s.length; i++) {
+    const rows = FONT3[s[i]] || FONT3['?'];
+    for (let r = 0; r < 5; r++) {
+      const row = rows[r];
+      let c = 0;
+      while (c < 3) {
+        if (!row[c]) { c++; continue; }
+        let c2 = c;
+        while (c2 + 1 < 3 && row[c2 + 1]) c2++;
+        const dx = Math.round(m.a * (ox + c) + m.e);
+        const dx2 = Math.round(m.a * (ox + (c2 + 1)) + m.e);
+        const dy = Math.round(m.d * (oy + r) + m.f);
+        const dy2 = Math.round(m.d * (oy + (r + 1)) + m.f);
+        path.rect(dx, dy, Math.max(1, dx2 - dx), Math.max(1, dy2 - dy));
+        c = c2 + 1;
+      }
+    }
+    ox += 4;
+  }
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = alpha;
+  g.fillStyle = color;
+  g.fill(path);
+  g.restore();
+}
+
 function textWidth(s, scale = 1) {
   const n = String(s).length;
   return n ? n * 6 * scale - scale : 0;
@@ -255,6 +357,7 @@ const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const easeInOut = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 const now = () => performance.now() / 1000;
+function short(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 2) + '..' : s; }
 
 /* ---------------------------------------------------------------------------
    4. AUDIO  (procedural, created on first gesture)
@@ -429,6 +532,9 @@ function loadProgram(p) {
   Object.assign(program, c);
   editor.field = null;
   editor.scroll = 0;
+  trace.gen = 0;
+  trace.scroll = 0;
+  trace.pin = -1;
   invalidate();
 }
 const PRESETS = {
@@ -514,6 +620,10 @@ const run = {
 // Any edit invalidates the drawing on the growth screen: the final string is
 // kept until the program changes, then the screen goes back to EXECUTE.
 function invalidate() {
+  trace.pin = -1;
+  trace.hover = -1;
+  trace.win = null;
+  if (trace.gen > 0 && program.iter === 0) trace.gen = 0;
   run.error = '';
   run.liveLimit = false;
   run.active = false;
@@ -554,17 +664,46 @@ function renderInstant() {
   return true;
 }
 
-// One expansion per distinct program, shared by EXECUTE and the P1 readout.
-let expCache = { key: '', str: '', big: false };
-function expanded() {
-  const key = program.axiom + '|' + JSON.stringify(program.rules) + '|' + program.iter;
-  if (expCache.key === key) return expCache;
-  try {
-    expCache = { key, str: LSYS.expand(program.axiom, program.rules, program.iter), big: false };
-  } catch (e) {
-    expCache = { key, str: '', big: true };
+// One derivation shared by EXECUTE, the P1 readout and TRACE. Every step is
+// kept, so nothing below can disagree about what S3 is. `complete` says the
+// last kept step really is generation ITER; when the string blows the cap the
+// derivation stops early and the run reports TOO BIG.
+const trace = { gen: 0, scroll: 0, hover: -1, pin: -1, win: null };
+let derivCache = { key: '', steps: [], stats: [], complete: false };
+function traceRule(ch) {
+  return ch !== undefined && Object.prototype.hasOwnProperty.call(program.rules, ch);
+}
+function ruleCounts(step) {
+  const counts = {};
+  for (let i = 0; i < step.length; i++) {
+    const ch = step[i];
+    if (traceRule(ch)) counts[ch] = (counts[ch] || 0) + 1;
   }
-  return expCache;
+  return Object.entries(counts).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+}
+function derivations() {
+  const key = program.axiom + '|' + JSON.stringify(program.rules) + '|' + program.iter;
+  if (derivCache.key === key) return derivCache;
+  const steps = [String(program.axiom || '').toUpperCase()];
+  let total = steps[0].length;
+  for (let i = 0; i < program.iter; i++) {
+    let next;
+    try { next = LSYS.step(steps[steps.length - 1], program.rules, 160000); }
+    catch (e) { break; }
+    steps.push(next);
+    total += next.length;
+    if (total > 400000) break;
+  }
+  const stats = steps.map(ruleCounts);
+  derivCache = { key, steps, stats, complete: steps.length === program.iter + 1 };
+  if (trace.gen > steps.length - 1) trace.gen = steps.length - 1;
+  if (trace.gen < 0) trace.gen = 0;
+  trace.win = null;
+  return derivCache;
+}
+function expanded() {
+  const d = derivations();
+  return { key: d.key, str: d.complete ? d.steps[d.steps.length - 1] : '', big: !d.complete };
 }
 function runSeconds() {
   const e = expanded();
@@ -1221,61 +1360,173 @@ function drawP3(t) {
   endScreen();
 }
 
-// ---- P4: trace and legend -------------------------------------------------
-let traceCache = { key: '', steps: [] };
-function derivationSteps() {
-  const key = program.axiom + '|' + JSON.stringify(program.rules) + '|' + program.iter;
-  if (traceCache.key === key) return traceCache.steps;
-  const steps = [];
-  let s = program.axiom.toUpperCase();
-  steps.push(s);
-  const n = Math.min(program.iter, 3);
-  for (let i = 0; i < n; i++) {
-    try { s = LSYS.step(s, program.rules, 400); } catch (e) { break; }
-    steps.push(s);
-  }
-  traceCache = { key, steps };
-  return steps;
-}
-function short(s, n) { return s.length > n ? s.slice(0, n - 2) + '..' : s; }
+// ---- P4: generation inspector ---------------------------------------------
+// Two panes: generation k above, generation k+1 below. Symbols that carry a
+// rule are bright, literals dim, so a complex grammar's alphabet and its
+// rewriting are visible at a glance. Hovering or clicking a symbol shows its
+// rule and the exact span it becomes in the next generation.
+const TRACE = { cols: 28, rowsSk: 3, rowsNext: 4, pitch: 6, line: 8, skY: 24, divY: 51, nextY: 62 };
 
-const LEGEND = [
-  ['F G', 'DRAW'],
-  ['+ -', 'TURN'],
-  ['[ ]', 'BRANCH'],
-  ['A-Z', 'VARIABLE']
-];
+function traceSlice() {
+  const d = derivations();
+  const gen = clamp(trace.gen, 0, d.steps.length - 1);
+  trace.gen = gen;
+  const cur = d.steps[gen];
+  return { d, gen, cur, maxGen: d.steps.length - 1 };
+}
+
+function traceWindow() {
+  const { d, gen, cur } = traceSlice();
+  const next = d.steps[gen + 1];
+  const vis = TRACE.cols * TRACE.rowsSk;
+  const scroll = trace.scroll;
+  const key = d.key + '|' + gen + '|' + scroll + '|' + next;
+  if (trace.win && trace.win.key === key) return trace.win;
+  let out = '';
+  const spans = [];
+  if (next !== undefined) {
+    const count = Math.min(vis, Math.max(0, cur.length - scroll));
+    for (let i = 0; i < count; i++) {
+      const ch = cur[scroll + i];
+      const rep = traceRule(ch) ? program.rules[ch] : ch;
+      spans.push({ start: out.length, end: out.length + rep.length });
+      out += rep;
+      if (out.length > TRACE.cols * TRACE.rowsNext) break;
+    }
+  }
+  trace.win = { key, out, spans, scroll };
+  return trace.win;
+}
+
+function traceMaxScroll() {
+  const { cur } = traceSlice();
+  return Math.max(0, cur.length - TRACE.cols * TRACE.rowsSk);
+}
 
 function drawP4(t) {
   const m = MONITORS.p4, p = m.phos;
   if (!ui.appsLive && !run.active && !run.done) { drawArrowScreen(m, 'left', t); return; }
   if (lodActive()) { drawLodScreen(m, 'TRACE'); return; }
+  const { d, gen, cur, maxGen } = traceSlice();
   const g = beginScreen(m);
-  const w = m.screen.w, h = m.screen.h;
+  const w = m.screen.w;
+
+  // header: TRACE and a generation stepper
   g.fillStyle = 'rgba(50,60,80,.25)'; g.fillRect(0, 0, w, 12);
   text(g, 'TRACE', 4, 3, p.main, 1);
-  text(g, 'S' + program.iter, w - 4, 3, p.dim, 1, 'right');
+  const label = 'S' + gen + '/' + program.iter;
+  const lw = textWidth(label);
+  ui.p4Prev = { x: w - 22 - lw - 20, y: 0, w: 16, h: 12 };
+  ui.p4Next = { x: w - 20, y: 0, w: 16, h: 12 };
+  text(g, '<', ui.p4Prev.x + 5, 3, gen > 0 ? p.main : p.dim, 1);
+  text(g, label, w - 22 - lw, 3, p.main, 1);
+  text(g, '>', ui.p4Next.x + 5, 3, gen < maxGen ? p.main : p.dim, 1);
 
-  const steps = derivationSteps();
-  let y = 17;
-  steps.forEach((s, i) => {
-    text(g, 'S' + i, 4, y, p.dim, 1);
-    text(g, short(s, 24), 24, y, i === steps.length - 1 ? p.bright : p.main, 1);
-    y += 9;
-  });
+  // length and the rule symbols this generation contains
+  const lenLabel = 'S' + gen + ' (' + cur.length + ')';
+  text(g, lenLabel, 4, 14, p.dim, 1);
+  const stats = d.stats[gen] || [];
+  let counts = '';
+  for (const [ch, n] of stats) {
+    const attempt = counts ? counts + ' ' + ch + ':' + n : ch + ':' + n;
+    if (4 + textWidth(lenLabel) + 8 + textWidth(attempt) > w - 4) break;
+    counts = attempt;
+  }
+  if (counts) text(g, counts, w - 4, 14, p.main, 1, 'right');
 
-  const ex = expanded();
-  const symText = ex.big ? 'TOO BIG' : String(ex.str.length);
-  g.fillStyle = p.dim; g.fillRect(4, 53, w - 8, 1);
-  text(g, 'SYMBOLS ' + symText, 4, 58, p.dim, 1);
-  g.fillStyle = p.dim; g.fillRect(4, 67, w - 8, 1);
+  // generation k
+  trace.scroll = clamp(trace.scroll, 0, traceMaxScroll());
+  const vis = TRACE.cols * TRACE.rowsSk;
+  const slice = cur.slice(trace.scroll, trace.scroll + vis);
+  for (let i = 0; i < slice.length; i++) {
+    const row = Math.floor(i / TRACE.cols), col = i % TRACE.cols;
+    const x = 4 + col * TRACE.pitch, y = TRACE.skY + row * TRACE.line;
+    const idx = trace.scroll + i;
+    const invert = idx === trace.hover || idx === trace.pin;
+    if (invert) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 9); }
+    const color = invert ? '#04070c' : (traceRule(slice[i]) ? p.bright : p.dim);
+    text(g, slice[i], x, y, color, 1);
+  }
 
-  LEGEND.forEach((row, i) => {
-    const yy = 74 + i * 10;
-    text(g, row[0], 4, yy, p.main, 1);
-    text(g, row[1], 40, yy, p.dim, 1);
-  });
+  // divider: what generation k becomes
+  g.fillStyle = p.dim; g.fillRect(4, TRACE.divY - 2, w - 8, 1);
+  if (gen < maxGen) {
+    text(g, '-> S' + (gen + 1) + ' (' + d.steps[gen + 1].length + ')', 4, TRACE.divY, p.dim, 1);
+  }
+
+  // generation k+1, aligned to the visible slice of k
+  const win = traceWindow();
+  const focus = trace.hover >= 0 ? trace.hover : trace.pin;
+  const span = (focus >= trace.scroll && focus < trace.scroll + slice.length)
+    ? win.spans[focus - trace.scroll] : null;
+  if (gen < maxGen) {
+    for (let i = 0; i < win.out.length && i < TRACE.cols * TRACE.rowsNext; i++) {
+      const row = Math.floor(i / TRACE.cols), col = i % TRACE.cols;
+      const x = 4 + col * TRACE.pitch, y = TRACE.nextY + row * TRACE.line;
+      const hot = span && i >= span.start && i < span.end;
+      if (hot) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 9); }
+      text(g, win.out[i], x, y, hot ? '#04070c' : p.main, 1);
+    }
+    if (win.out.length > TRACE.cols * TRACE.rowsNext) {
+      text(g, '..', 4 + (TRACE.cols - 2) * TRACE.pitch, TRACE.nextY + (TRACE.rowsNext - 1) * TRACE.line, p.dim, 1);
+    }
+  } else {
+    text(g, d.complete ? 'FINAL STRING' : 'TOO BIG TO FINISH', 4, TRACE.nextY, p.bright, 1);
+    text(g, 'EXECUTE DRAWS IT', 4, TRACE.nextY + TRACE.line, p.dim, 1);
+  }
+
+  // footer: the hovered/pinned symbol's rule
+  g.fillStyle = p.dim; g.fillRect(4, 95, w - 8, 1);
+  let foot = '? LEGEND', footColor = p.dim;
+  if (focus >= 0 && focus < cur.length) {
+    const ch = cur[focus];
+    const r = program.rules[ch];
+    foot = traceRule(ch) ? ch + ' -> ' + (r === '' ? '(ERASE)' : r) : ch + ' KEEPS ITSELF';
+    footColor = p.bright;
+  }
+  text(g, short(foot, 27), 4, 99, footColor, 1);
   endScreen();
+}
+
+function hitP4(local) {
+  if (!ui.appsLive || lodActive()) return null;
+  if (ui.p4Prev && inRect(ui.p4Prev, local)) return 'prev';
+  if (ui.p4Next && inRect(ui.p4Next, local)) return 'next';
+  if (local.y >= TRACE.skY - 2 && local.y < TRACE.skY + TRACE.rowsSk * TRACE.line) {
+    const col = Math.floor((local.x - 4) / TRACE.pitch);
+    const row = Math.floor((local.y - (TRACE.skY - 2)) / TRACE.line);
+    if (col < 0 || col >= TRACE.cols || row < 0 || row >= TRACE.rowsSk) return null;
+    const { cur } = traceSlice();
+    const idx = trace.scroll + row * TRACE.cols + col;
+    return idx < cur.length ? 'sym:' + idx : null;
+  }
+  return null;
+}
+
+function handleP4(local) {
+  const hit = hitP4(local);
+  if (!hit) { trace.pin = -1; return; }
+  if (hit === 'prev' || hit === 'next') {
+    stepTrace(hit === 'next' ? 1 : -1);
+    return;
+  }
+  if (hit.startsWith('sym:')) {
+    const idx = +hit.slice(4);
+    trace.pin = trace.pin === idx ? -1 : idx;
+    sClick();
+  }
+}
+
+function stepTrace(dir) {
+  const { gen, maxGen } = traceSlice();
+  const next = clamp(gen + dir, 0, maxGen);
+  if (next === gen) return;
+  trace.gen = next;
+  trace.scroll = 0;
+  trace.pin = -1;
+  trace.hover = -1;
+  trace.win = null;
+  sClick();
 }
 
 /* ---------------------------------------------------------------------------
@@ -1328,7 +1579,7 @@ const LESSONS = [
           'EACH ITERATION REWRITES EVERY SYMBOL ONCE, ALL AT THE SAME TIME.\n' +
           '\n' +
           'RULE ~F=F+F--F+F~ SWAPS EACH STRAIGHT EDGE FOR A SPIKED EDGE.\n' +
-          '~TRACE~ LISTS GENERATIONS UP TO ~S3~; RAISE ~ITER~ FOR FINER DETAIL.',
+          '~TRACE~ STEPS FROM ~S0~ THROUGH EVERY GENERATION; IT SHOWS EACH REWRITE.',
     task: 'RAISE ITER TO 3+, THEN EXECUTE',
     check: p => p.iter >= 3
   },
@@ -1573,8 +1824,10 @@ function cardLines(c) {
 }
 function cardMetrics(c) {
   const lines = cardLines(c);
-  const w = 500;
-  const h = 34 + lines.length * 11 + 20;
+  let bw = textWidth3(c.title || '');
+  for (const ln of lines) bw = Math.max(bw, textWidth3(String(ln).replace(/~/g, '')));
+  const w = clamp(bw + 28, 260, 470);
+  const h = 27 + lines.length * 8 + 20;
   return { lines, w, h, x: 14, y: H - h - 14 };
 }
 function cardButtonRects(c, met) {
@@ -1582,26 +1835,26 @@ function cardButtonRects(c, met) {
   let x = met.x + met.w - 14;
   for (let i = c.buttons.length - 1; i >= 0; i--) {
     const b = c.buttons[i];
-    const bw = textWidth(b.label) + 14;
+    const bw = textWidth3(b.label) + 12;
     x -= bw;
-    rects[i] = { x, y: met.y + met.h - 22, w: bw, h: 13 };
-    x -= 8;
+    rects[i] = { x, y: met.y + met.h - 21, w: bw, h: 12 };
+    x -= 6;
   }
   return rects;
 }
-function drawRichLine(g, line, x, y, base, hot) {
+function drawRichLine3(g, line, x, y, base, hot) {
   let px = x, on = false;
   const dark = '#04160c';
   for (const ch of line) {
     if (ch === '~') { on = !on; continue; }
     if (on) {
       g.fillStyle = hot;
-      g.fillRect(px - 1, y - 1, 7, 9);
-      text(g, ch, px, y, dark, 1);
+      g.fillRect(px - 1, y - 1, 5, 7);
+      text3(g, ch, px, y, dark);
     } else {
-      text(g, ch, px, y, base, 1);
+      text3(g, ch, px, y, base);
     }
-    px += 6;
+    px += 4;
   }
 }
 function drawCard(t) {
@@ -1623,8 +1876,8 @@ function drawCard(t) {
   ctx.globalAlpha = .18;
   ctx.fillRect(x + 1, y + 1, w - 2, 1);
   ctx.globalAlpha = 1;
-  text(ctx, c.title, x + pad, y + 11, c.color, 1);
-  lines.forEach((ln, i) => drawRichLine(ctx, ln, x + pad, y + 29 + i * 11, '#dcebe2', c.color));
+  text(ctx, c.title, x + pad, y + 9, c.color, 1);
+  lines.forEach((ln, i) => drawRichLine3(ctx, ln, x + pad, y + 22 + i * 8, '#dcebe2', c.color));
   const rects = cardButtonRects(c, met);
   c.buttons.forEach((b, i) => {
     const r = rects[i];
@@ -1637,7 +1890,7 @@ function drawCard(t) {
       ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
       ctx.globalAlpha = 1;
     }
-    text(ctx, b.label, r.x + 7, r.y + 3, hot ? c.color : '#a8c0b2', 1);
+    text3(ctx, b.label, r.x + 6, r.y + 4, hot ? c.color : '#a8c0b2');
   });
   ctx.restore();
 }
@@ -1707,6 +1960,7 @@ function updateHover(world) {
   ui.hover = null;
   editor.hover = null;
   ui.hoverLesson = false;
+  trace.hover = -1;
   if (ui.card) {
     const p = { x: ui.mouse.x, y: ui.mouse.y };
     // Over the card itself only its buttons are live; the rest is inert.
@@ -1733,7 +1987,12 @@ function updateHover(world) {
   const local = screenLocal(MONITORS[id], world);
   if (id === 'p1') editor.hover = hitP1(local);
   else if (id === 'p3') editor.hover = hitP3(local) === 'execute' ? 'grow' : null;
-  if (id === 'p4' && ui.focus === 'p4') return;
+  else if (id === 'p4') {
+    const hit = hitP4(local);
+    trace.hover = (hit && hit.startsWith('sym:')) ? +hit.slice(4) : -1;
+    ui.hover = hit ? 'monitor' : null;
+    return;
+  }
   ui.hover = 'monitor';
 }
 
@@ -1774,11 +2033,12 @@ function handlePointerDown(world, screenPt) {
     const local = screenLocal(MONITORS[id], world);
     // A legible control under the pointer acts immediately without re-framing;
     // bare glass (or an LOD screen) brings the monitor into focus.
-    const control = id === 'p1' ? hitP1(local) : id === 'p3' ? hitP3(local) : null;
+    const control = id === 'p1' ? hitP1(local) : id === 'p3' ? hitP3(local) : id === 'p4' ? hitP4(local) : null;
     if (control) {
       if (id !== 'p1') editor.field = null;
       ui.focus = id;
       if (id === 'p1') handleP1(local);
+      else if (id === 'p4') handleP4(local);
       else if (control === 'execute') execute();
       return;
     }
@@ -1885,7 +2145,7 @@ function editorKey(ev) {
       delete program.rules[key];
       e.field = null;
       e.scroll = 0;
-      traceCache.key = '';
+      derivCache.key = '';
       invalidate();
     }
     return true;
@@ -1909,7 +2169,7 @@ function editorKey(ev) {
 function setValue(isAxiom, key, v) {
   if (isAxiom) program.axiom = v;
   else program.rules[key] = v;
-  traceCache.key = '';
+  derivCache.key = '';
   invalidate();
 }
 function cycleField(dir) {
@@ -1970,6 +2230,11 @@ canvasEl.addEventListener('wheel', ev => {
       run.scroll = clamp(run.scroll + (ev.deltaY < 0 ? -2 : 2), 0, p3MaxScroll());
       return;
     }
+    if (screenHit(MONITORS.p4, world) && ui.appsLive && traceMaxScroll() > 0) {
+      trace.scroll = clamp(trace.scroll + (ev.deltaY < 0 ? -TRACE.cols : TRACE.cols), 0, traceMaxScroll());
+      trace.win = null;
+      return;
+    }
   }
   camera.zoomAt(p.x, p.y, ev.deltaY < 0 ? 1.1 : 1 / 1.1);
   const t = now();
@@ -1988,6 +2253,17 @@ window.addEventListener('keydown', ev => {
   }
   if (ui.focus === 'p1' && editor.field) {
     if (editorKey(ev)) { ev.preventDefault(); return; }
+  }
+  if (ui.focus === 'p4') {
+    if (ev.key === 'ArrowLeft') { stepTrace(-1); ev.preventDefault(); return; }
+    if (ev.key === 'ArrowRight') { stepTrace(1); ev.preventDefault(); return; }
+    if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+      const d = ev.key === 'ArrowUp' ? -TRACE.cols : TRACE.cols;
+      trace.scroll = clamp(trace.scroll + d, 0, traceMaxScroll());
+      trace.win = null;
+      ev.preventDefault();
+      return;
+    }
   }
   if (ev.key === 'Enter') { if (!run.active) execute(); return; }
   if (ev.key === 'r' || ev.key === 'R') {
@@ -2018,6 +2294,8 @@ window.addEventListener('keydown', ev => {
       'ANY OTHER CAPITAL LETTER IS A VARIABLE. AN EMPTY RULE ERASES ITS SYMBOL.\n' +
       'TAPER SHORTENS THE STEP AT EACH BRACKET LEVEL.\n' +
       'STEP IS MILLISECONDS PER SYMBOL. GLOW IS AFTERGLOW DECAY TIME.\n' +
+      'TRACE: < > STEP THROUGH GENERATIONS. BRIGHT SYMBOLS HAVE RULES.\n' +
+      'HOVER OR CLICK ONE TO SEE ITS RULE AND ITS OUTPUT BELOW.\n' +
       'ESC RETURNS TO THE ROOM.\n' +
       'A FINISHED DRAWING IS SCALED TO FIT THE ROOM; NOTHING ELSE IS ADDED.',
       '#dfe9ff', [{ label: 'HIDE', fn: null }]);
@@ -2102,7 +2380,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-window.__P = { camera, run, program, ui, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram,
+window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram,
   clickWorld(wx, wy) {
     const c = document.getElementById('game');
     const r = c.getBoundingClientRect();
