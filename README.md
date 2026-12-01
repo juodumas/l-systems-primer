@@ -84,13 +84,13 @@ monitor to focus, body text, a task line, and a check:
   title: 'REWRITING',
   preset: { ...PRESETS.koch, iter: 1 },
   focus: 'p1',
-  body: 'REWRITING IS REPLACING ONE SYMBOL WITH A STRING.\n...',
+  body: 'A RULE REPLACES ONE SYMBOL WITH A STRING.\n...',
   task: 'RAISE ITER TO 3+, THEN EXECUTE',
   check: p => p.iter >= 3
 }
 ```
 
-Body lines start with the concept. `~symbol~` inverts a symbol to the
+Body lines start with the concept, and `openLessonCard()` appends `TASK: <task>` so card and bottom bar share one source of truth. `~symbol~` inverts a symbol to the
 lesson colour, so the notation under discussion is unmistakable. The exercise passes when `check` returns true after a successful
 run. To add a lesson, append an object; to add a pattern, add to `PRESETS`.
 

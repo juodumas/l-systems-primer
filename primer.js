@@ -1314,23 +1314,22 @@ const LESSONS = [
     title: 'A LINE',
     preset: PRESETS.line,
     focus: 'p1',
-    body: 'A LINE IS A STRING OF DRAWING SYMBOLS.\n' +
-          '~F~ MEANS: STEP FORWARD AND DRAW.\n' +
-          'THE AXIOM IS THE STRING THE MACHINE STARTS WITH.\n' +
-          'CLICK AXIOM ON P1 AND TYPE ~FF~ TO DRAW TWO SEGMENTS.\n' +
+    body: 'A SYMBOL IS ONE INSTRUCTION FOR THE PEN.\n' +
+          '~F~ TELLS THE PEN TO STEP FORWARD AND DRAW A LINE.\n' +
+          'THE AXIOM ON P1 IS THE STARTING STRING. HERE IT IS JUST ~F~.\n' +
+          'P3 WALKS EACH SYMBOL AS THE PEN DRAWS; P4 RECORDS IT AS ~S0~.\n' +
           'THIS IS ALL A LINE IS.',
-    task: 'TYPE FF IN AXIOM, THEN EXECUTE',
-    check: p => p.axiom.length >= 2
+    task: 'PRESS EXECUTE',
+    check: () => true
   },
   {
     title: 'TURNS',
     preset: PRESETS.square,
     focus: 'p1',
     body: 'A TURN CHANGES THE PEN HEADING WITHOUT DRAWING.\n' +
-          '~+~ TURNS LEFT BY ANGLE.  ~-~ TURNS RIGHT.\n' +
-          'AT 90 DEGREES FOUR STEPS CLOSE A SQUARE; AT 60 THEY OPEN INTO AN ARC.\n' +
-          'TURNS AND STEPS BALANCE OUT; NOTHING ELSE IS REMEMBERED.\n' +
-          'THIS IS ALL A TURN IS.',
+          '~+~ TURNS LEFT BY ANGLE; ~-~ TURNS RIGHT.\n' +
+          'THE AXIOM ~F+F+F+F~ AT 90 DEGREES CLOSES A SQUARE.\n' +
+          'RUN IT ONCE AT 90, THEN LOWER ANGLE TO 60 TO OPEN IT INTO AN ARC.',
     task: 'SET ANGLE TO 60, THEN EXECUTE',
     check: p => p.angle === 60
   },
@@ -1338,12 +1337,11 @@ const LESSONS = [
     title: 'REWRITING',
     preset: { ...PRESETS.koch, iter: 1 },
     focus: 'p1',
-    body: 'REWRITING IS REPLACING ONE SYMBOL WITH A STRING.\n' +
-          'AT EVERY ITERATION, EVERY SYMBOL IS REPLACED AT ONCE.\n' +
-          'THE RULE IS APPLIED TO ITS OWN OUTPUT.\n' +
-          'THAT IS WHERE DETAIL AT EVERY SCALE COMES FROM.\n' +
-          '~F -> F+F--F+F~ TURNS A TRIANGLE INTO A SNOWFLAKE.\n' +
-          'THIS IS ALL REWRITING IS.',
+    body: 'A RULE REPLACES ONE SYMBOL WITH A STRING.\n' +
+          'AN ITERATION APPLIES EVERY RULE TO EVERY SYMBOL AT ONCE.\n' +
+          'P4 SHOWS EACH STEP FROM THE AXIOM ~S0~ THROUGH ~S1~, ~S2~, ~S3~.\n' +
+          '~F -> F+F--F+F~ REPLACES EACH STRAIGHT EDGE WITH A SPIKED EDGE.\n' +
+          'RAISING ITER REPEATS THAT DETAIL AT SMALLER SCALES.',
     task: 'RAISE ITER TO 3+, THEN EXECUTE',
     check: p => p.iter >= 3
   },
@@ -1351,12 +1349,11 @@ const LESSONS = [
     title: 'BRANCHES',
     preset: { ...PRESETS.branch, rules: { F: 'F[+F]F' } },
     focus: 'p1',
-    body: 'A BRANCH IS A PEN YOU CAN PUT DOWN AND PICK UP AGAIN.\n' +
-          '~[~ PUTS THE PEN DOWN AND STARTS A SIDE STEM.\n' +
-          '~]~ PICKS THE OLD PEN BACK UP AND CARRIES ON.\n' +
-          '~F[+F]F~ ONLY SHOOTS LEFT; ADD ~[-F]~ TO GIVE IT A RIGHT BRANCH.\n' +
-          'THE BRACKETED PART CANNOT DISTURB THE REST.\n' +
-          'THIS IS ALL A BRANCH IS.',
+    body: 'A BRANCH SAVES THE PEN POSITION AND HEADING FOR LATER.\n' +
+          '~[~ SAVES THE PEN AND STARTS A SIDE STEM.\n' +
+          '~]~ RESTORES THE SAVED PEN SO THE MAIN STEM CONTINUES.\n' +
+          '~F[+F]F~ ONLY BRANCHES LEFT; ADD ~[-F]~ TO ADD A RIGHT BRANCH.\n' +
+          'NOTHING INSIDE BRACKETS CAN DISTURB WHAT COMES AFTER.',
     task: 'ADD [-F] TO RULE F, THEN EXECUTE',
     check: p => (p.rules.F || '').includes('[-F]')
   },
@@ -1364,26 +1361,24 @@ const LESSONS = [
     title: 'VARIABLES',
     preset: { ...PRESETS.tree, rules: { X: PRESETS.tree.rules.X } },
     focus: 'p1',
-    body: 'A VARIABLE IS A SYMBOL THAT DRAWS NOTHING.\n' +
-          '~X~ EXISTS ONLY TO BE REWRITTEN. IT IS A BUD.\n' +
-          '~F~ DRAWS.  ~X~ DOES NOT.\n' +
-          'CLICK ~?=~ TO ADD ~F=FF~ SO OLD STEMS STRETCH AS BUDS GROW.\n' +
-          'THE SPLIT BETWEEN DRAWING AND GROWING IS THE DESIGN.\n' +
-          'THIS IS ALL A VARIABLE IS.',
+    body: 'A VARIABLE IS A SYMBOL THAT THE PEN IGNORES.\n' +
+          '~X~ DRAWS NOTHING; IT EXISTS ONLY TO BE REWRITTEN AS A BUD.\n' +
+          '~F~ DRAWS WOOD; ~X~ GROWS NEW TIPS.\n' +
+          'WITHOUT A RULE FOR ~F~, OLD STEMS NEVER LENGTHEN AS BUDS SPLIT.\n' +
+          'CLICK ~?=~ ON P1 TO ADD ~F=FF~ SO EVERY STEM DOUBLES EACH ITERATION.',
     task: 'ADD RULE F=FF VIA ?=, THEN EXECUTE',
     check: p => p.rules.F === 'FF'
   },
   {
-    title: 'TAPER',
+    title: 'SCULPTING',
     preset: { ...PRESETS.fern, taper: 1 },
     focus: 'p1',
-    body: 'TAPER SHORTENS EACH STEP AT EVERY BRACKET LEVEL.\n' +
+    body: 'TAPER SHORTENS THE PEN STEP AT EVERY BRACKET LEVEL.\n' +
           'IT BELONGS TO THE INTERPRETER, NOT THE GRAMMAR.\n' +
-          '~0.80~ MAKES A BRANCH A FIFTH SHORTER THAN ITS PARENT.\n' +
-          'SAME STRING, DIFFERENT PLANT.\n' +
-          'GRAMMAR AND INTERPRETATION ARE SEPARATE LAYERS.\n' +
-          'THIS IS ALL TAPER IS.',
-    task: 'SET TAPER <= 0.85, THEN EXECUTE',
+          '~1.00~ KEEPS ALL BRANCHES EQUAL; ~0.80~ TAPERS EACH LEVEL BY A FIFTH.\n' +
+          'SAME GRAMMAR AND ITERATIONS, DIFFERENT PLANT.\n' +
+          '~LIVE~ ON P1 PREVIEWS EVERY EDIT IMMEDIATELY; ~EXECUTE~ COMPLETES THE RUN.',
+    task: 'TURN ON LIVE, SET TAPER <= 0.85, EXECUTE',
     check: p => p.taper <= .85
   }
 ];
@@ -1456,17 +1451,18 @@ function openLessonCard(i) {
     ? { label: 'NEXT >', fn: () => startLesson(i + 1) }
     : { label: 'FREE PLAY >', fn: () => startFree() });
   buttons.push({ label: 'CLOSE', fn: null });
-  const done = ui.passed[i] ? '\n\nEXERCISE DONE.' : '';
-  showCard(l.title, l.body + done, MONITORS[l.focus].phos.main, buttons);
+  const taskLine = '\n\n~TASK:~ ' + l.task;
+  const done = ui.passed[i] ? '\nEXERCISE DONE.' : '';
+  showCard(l.title, l.body + taskLine + done, MONITORS[l.focus].phos.main, buttons);
 }
 function openFreeCard() {
   showCard('FREE PLAY',
-    'THE MACHINE IS YOURS.\n' +
-    '1 TREE   2 KOCH   3 SIERPINSKI\n' +
-    '4 HILBERT   5 DRAGON   6 BUSH\n' +
-    'OR WRITE YOUR OWN RULES ON P1.\n' +
-    'DRAG A MONITOR BY ITS BEZEL TO MOVE IT. 0 RESETS LAYOUT.\n' +
-    '? OPENS THE REFERENCE. R CLEARS THE DRAWING WITHOUT LOSING YOUR WORK.',
+    'PRESETS:  1 TREE  2 KOCH  3 SIERPINSKI  4 HILBERT  5 DRAGON  6 BUSH\n\n' +
+    'RECIPES TO BUILD ON P1:\n' +
+    '~F -> F+F--F+F~     EDGE FRACTAL (BALANCED TURNS REPLACE EACH SIDE)\n' +
+    '~F -> F[+F]F[-F]F~  BUSH (PAIRED BRACKETS GROW SYMMETRIC SHOOTS)\n' +
+    '~X -> F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n\n' +
+    'DRAG BEZELS TO MOVE MONITORS. 0 RESETS LAYOUT. ? REFERENCE. R REDRAW.',
     '#dfe9ff', [{ label: 'CLOSE', fn: null }]);
 }
 function startFree() {
@@ -1570,7 +1566,7 @@ function onRunComplete() {
 
 /* ---- room chrome ---------------------------------------------------------- */
 const INV = {
-  h: 34, w: 84, gap: 88, x0: 6, y: () => H - 34,
+  h: 34, w: 78, gap: 82, x0: 6, y: () => H - 34,
   ids: ['p1', 'p3', 'p4']
 };
 function inventoryAt(pt) {
