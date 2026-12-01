@@ -435,7 +435,7 @@ function loadProgram(p) {
 const PRESETS = {
   tree:     { axiom: 'X', rules: { X: 'F[+X][-X]FX', F: 'FF' }, angle: 25, iter: 6, step: 1, glow: 2.0, taper: .95 },
   line:     { axiom: 'F', rules: {}, angle: 25, iter: 0, step: 6, glow: 1.2, taper: .82 },
-  square:   { axiom: 'F+F+F+F', rules: {}, angle: 90, iter: 0, step: 7, glow: 1.2, taper: 1 },
+  square:   { axiom: 'F+F+F+F+', rules: {}, angle: 90, iter: 0, step: 7, glow: 1.2, taper: 1 },
   koch:     { axiom: 'F--F--F', rules: { F: 'F+F--F+F' }, angle: 60, iter: 3, step: 2, glow: 1.5, taper: 1 },
   branch:   { axiom: 'F', rules: { F: 'F[+F]F[-F]F' }, angle: 25, iter: 4, step: 2, glow: 1.5, taper: .85 },
   fern:     { axiom: 'X', rules: { X: 'F[+X]F[-X]+X', F: 'FF' }, angle: 20, iter: 6, step: 1, glow: 2.2, taper: .8 },
@@ -1341,7 +1341,7 @@ const LESSONS = [
     body: 'A TURN CHANGES THE PEN HEADING WITHOUT DRAWING.\n' +
           '~+~ TURNS LEFT BY ~ANGLE~; ~-~ TURNS RIGHT.\n' +
           '\n' +
-          'FOUR TURNS OF 90 SUM TO 360, SO ~F+F+F+F~ CLOSES A SQUARE.\n' +
+          'FOUR TURNS OF 90 SUM TO 360, SO ~F+F+F+F+~ CLOSES A SQUARE.\n' +
           'AT 60 THE FOUR TURNS SUM TO 240 AND THE PATH STAYS OPEN.',
     task: 'SET ANGLE TO 60, THEN EXECUTE',
     check: p => p.angle === 60
@@ -1354,7 +1354,7 @@ const LESSONS = [
           'EACH ITERATION REWRITES EVERY SYMBOL ONCE, ALL AT THE SAME TIME.\n' +
           '\n' +
           'RULE ~F=F+F--F+F~ SWAPS EACH STRAIGHT EDGE FOR A SPIKED EDGE.\n' +
-          '~TRACE~ LISTS EACH GENERATION FROM ~S0~; RAISE ~ITER~ FOR FINER DETAIL.',
+          '~TRACE~ LISTS GENERATIONS UP TO ~S3~; RAISE ~ITER~ FOR FINER DETAIL.',
     task: 'RAISE ITER TO 3+, THEN EXECUTE',
     check: p => p.iter >= 3
   },
@@ -1445,6 +1445,7 @@ function startLesson(i, opts) {
   const l = LESSONS[i];
   loadProgram(l.preset);
   run.done = false; run.active = false; run.str = ''; run.last = null; run.error = '';
+  run.placed = null; run.scroll = 0; run.wrap = null;
   clearPlant();
   ui.execBase = run.executions;
   ui.stage = 'play';
