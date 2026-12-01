@@ -30,10 +30,11 @@ Three monitors, three jobs:
   `?=` to add a new rule; use `-`/`+` to step parameters, `Tab` to move on,
   `Enter` to execute. LIVE redraws the current program on every edit (up to
   20k symbols), without animating and without counting as a run.
-* **P3 / GROWTH** - the EXECUTE button, the live symbol stream, the run bar,
-  and afterwards the final string. A finished string stays on the glass,
-  scrollable with the wheel, until the program changes. Every run sprouts from
-  the top of this monitor.
+* **P3 / GROWTH** - the live symbol stream, the run bar, and afterwards the
+  final string. A finished string stays on the glass, scrollable with the
+  wheel, until the program changes. Every run sprouts from the top of this
+  monitor. In the intro this screen carries the only EXECUTE; afterwards
+  EXECUTE lives on P1, so the room has exactly one run button.
 * **P4 / TRACE** - the derivation S0, S1, S2... plus the symbol legend.
 
 Before the first lesson, P1 and P4 show arrows pointing at P3. The first run is
@@ -71,8 +72,8 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 ## Lessons and cards
 
 Cards are lectures, not rewards. They stay open until you press CLOSE (you can still wheel-zoom and drag outside the card to inspect the monitors), and
-lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus CLOSE and EXECUTE
-(the latter closes the card and runs, so `TASK: PRESS EXECUTE` is actionable while reading). Passing an exercise only marks
+lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus CLOSE. Clicks outside an open
+card reach the room, so the P1 EXECUTE can be pressed while the lecture is still up. Passing an exercise only marks
 the lesson DONE; it never advances by itself and never opens a card. Press `L`
 or click the lesson name in the top bar to read the lecture again (or reopen
 the Free Play card in free play).

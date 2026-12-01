@@ -1182,7 +1182,7 @@ function drawP3String(g, p, w, h, cursor) {
 function drawP3(t) {
   const m = MONITORS.p3, p = m.phos;
   if (lodActive()) {
-    drawLodScreen(m, run.error ? 'ERROR' : run.active ? Math.round(run.p * 100) + 'PCT' : (run.done && run.str) ? 'FINAL' : 'EXECUTE');
+    drawLodScreen(m, run.error ? 'ERROR' : run.active ? Math.round(run.p * 100) + 'PCT' : (run.done && run.str) ? 'FINAL' : 'READY');
     return;
   }
   const g = beginScreen(m);
@@ -1219,14 +1219,15 @@ function drawP3(t) {
     text(g, 'CHECK THE RULES', w / 2, 33, p.dim, 1, 'center');
   }
 
-  const b = p3ButtonRect();
-  const hot = editor.hover === 'grow';
-  g.strokeStyle = hot ? p.bright : p.main;
-  g.lineWidth = 1;
-  g.strokeRect(b.x + .5, b.y + .5, b.w - 1, b.h - 1);
-  if (hot) { g.fillStyle = 'rgba(255,230,184,.08)'; g.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
-  text(g, 'EXECUTE', b.x + b.w / 2, b.y + (ui.appsLive ? 8 : 11), hot ? p.bright : p.main, 2, 'center');
-
+  // The intro's only lit control. Once the machine is open, EXECUTE lives on
+  // the grammar screen, so there is exactly one run button in the room.
+  if (!ui.appsLive) {
+    const b = p3ButtonRect();
+    g.strokeStyle = p.main;
+    g.lineWidth = 1;
+    g.strokeRect(b.x + .5, b.y + .5, b.w - 1, b.h - 1);
+    text(g, 'EXECUTE', b.x + b.w / 2, b.y + 11, p.main, 2, 'center');
+  }
   if (!run.error) {
     if (!ui.appsLive) text(g, 'PRESS IT', w / 2, 86, p.dim, 1, 'center');
     else text(g, 'READY  ' + ruleList().length + ' RULES', w / 2, 88, p.dim, 1, 'center');
@@ -1450,7 +1451,6 @@ function openLessonCard(i) {
     ? { label: 'NEXT >', fn: () => startLesson(i + 1) }
     : { label: 'FREE PLAY >', fn: () => startFree() });
   buttons.push({ label: 'CLOSE', fn: null });
-  buttons.push({ label: 'EXECUTE', fn: () => { dismissCard(); execute(); } });
   const taskLine = '\n\n~TASK:~ ' + l.task;
   const done = ui.passed[i] ? '\nEXERCISE DONE.' : '';
   showCard(l.title, l.body + taskLine + done, MONITORS[l.focus].phos.main, buttons);
@@ -1846,11 +1846,9 @@ function handleCardClick(p) {
 }
 
 function handlePointerDown(world, screenPt) {
-  if (ui.card) {
-    if (inRect(cardMetrics(ui.card), screenPt)) {
-      ui.mouse.drag.mode = 'none';
-      handleCardClick(screenPt);
-    }
+  if (ui.card && inRect(cardMetrics(ui.card), screenPt)) {
+    ui.mouse.drag.mode = 'none';
+    handleCardClick(screenPt);
     return;
   }
   if (ui.lessonRect && inRect(ui.lessonRect, screenPt)) {
