@@ -24,7 +24,8 @@ Three monitors, three jobs:
 
 * **P1 / GRAMMAR** - axiom, rule list, and the five interpreter parameters
   (ANGLE, ITER, STEP, GLOW, TAPER). Click a value or a rule to edit it; type
-  letters, `Tab` to move on, `Enter` to execute.
+  letters, `Tab` to move on, `Enter` to execute. LIVE redraws the current
+  program on every edit, without animating and without counting as a run.
 * **P3 / GROWTH** - EXECUTE, the live symbol stream, the run bar, and the
   numbers. Every run sprouts from the top of this monitor.
 * **P4 / TRACE** - the derivation S0, S1, S2... plus the symbol legend.
@@ -52,7 +53,7 @@ P4. TAPER is not grammar: it is an
 interpreter rule that shortens the step at every bracket level, so `1` is pure
 geometry and `.8` looks like a plant.
 
-Every run is deterministic. The animation is explicit: STEP is milliseconds per
+`?` in free play opens a reference card with the same table. Every run is deterministic. The animation is explicit: STEP is milliseconds per
 symbol (0 gives an instant drawing), GLOW is how long the bright trail takes to
 fade. A finished drawing is scaled to fit the room; nothing else happens behind
 the glass.

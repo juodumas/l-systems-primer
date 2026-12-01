@@ -1405,6 +1405,7 @@ function updateHover(world) {
   if (ui.card) { ui.hover = 'card'; return; }
   const id = monitorAt(world);
   if (!id) return;
+  if (!ui.appsLive && id !== 'p3') return;   // nothing to press on the side screens yet
   ui.hover = 'monitor';
   if (ui.focus !== id) return;
   const local = screenLocal(MONITORS[id], world);
