@@ -47,10 +47,8 @@ written, then pans up and follows the growing tip, then pulls back to frame the
 plant. After that the inventory row appears, and every later run grows in place
 without touching the view.
 
-The monitors are windows: drag a bezel (or its surrounding padding) to move it.
-The middle monitor carries its plant with it; it holds still while a growth is
-running, because the growing plant is cached around the monitor's position.
-Overlapping monitors come to the front when used.
+The monitors are fixed in the room. Click a screen to bring it into focus;
+the RESULT screen carries the plant that grows from its top.
 
 ## The language
 
@@ -76,7 +74,7 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 
 ## Lessons and cards
 
-Cards are lectures, not rewards. They stay open until you press HIDE (you can still wheel-zoom and drag outside the card to inspect the monitors), and
+Cards are lectures, not rewards. They stay open until you press HIDE (you can still wheel-zoom or pan outside the card to inspect the monitors), and
 lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus HIDE. Clicks outside an open
 card reach the room, so the GRAMMAR EXECUTE can be pressed while the lecture is still up. Passing an exercise only marks
 the lesson DONE; it never advances by itself and never opens a card. Press `L`
@@ -103,15 +101,14 @@ run. To add a lesson, append an object; to add a pattern, add to `PRESETS`.
 
 ## Session and keys
 
-The program, current lesson, exercise marks and monitor positions are saved in
+The program, current lesson and exercise marks are saved in
 `localStorage`, so a refresh does not cost your place.
 
 | key | action |
 | --- | ------ |
 | `Enter` | execute (when the grammar editor is not focused) |
 | `L` | reopen the current lecture (or the Free Play card in free play) |
-| `?` / `H` | reference card (includes RESET LAYOUT) |
-| `0` | reset monitor positions to their default layout |
+| `?` / `H` | reference card |
 | `R` | clear the current drawing; keep program and progress |
 | `Shift+R` | forget the session and restart from the intro |
 | `1`–`6` | free play presets: tree, koch, sierpinski, hilbert, dragon, bush |

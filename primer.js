@@ -51,7 +51,6 @@ const MONITORS = {
 for (const m of Object.values(MONITORS)) {
   m.cx = m.screen.x + m.screen.w / 2;
   m.cy = m.screen.y + m.screen.h / 2;
-  m.home = { x: m.screen.x, y: m.screen.y };
 }
 
 // Each screen is drawn straight into the scene, in world coordinates, at the
@@ -450,7 +449,7 @@ const PRESETS = {
    base: every segment at its settled brightness.
    glow: the most recent segments, decaying. This is the afterglow parameter.
    --------------------------------------------------------------------------- */
-// A generous margin around the room: the middle monitor can be dragged, and
+// A generous margin around the room: the camera can pan a little beyond it,
 // the plant travels with it.
 const PLANT_PAD = { x: 340, y: 180 };
 function makeLayer() {
@@ -512,20 +511,6 @@ const run = {
   last: null
 };
 
-function plantShift() {
-  if (!run.placed) return { x: 0, y: 0 };
-  const o = p3Origin();
-  return { x: o.x - run.origin.x, y: o.y - run.origin.y };
-}
-function shiftedPlantBox() {
-  if (!run.placed) return null;
-  const sh = plantShift();
-  return {
-    x1: run.placed.box.x1 + sh.x, y1: run.placed.box.y1 + sh.y,
-    x2: run.placed.box.x2 + sh.x, y2: run.placed.box.y2 + sh.y
-  };
-}
-
 // Any edit invalidates the drawing on the growth screen: the final string is
 // kept until the program changes, then the screen goes back to EXECUTE.
 function invalidate() {
@@ -565,7 +550,7 @@ function renderInstant() {
   run.placed = placed; run.origin = p3Origin(); run.scroll = 0; run.wrap = null;
   run.last = { symbols: ex.str.length, segments: geo.drew, length: 0 };
   run.done = true; run.active = false; run.doneAt = now(); run.glowDirty = true;
-  camera.box = shiftedPlantBox();
+  camera.box = run.placed && run.placed.box;
   return true;
 }
 
@@ -617,7 +602,7 @@ function execute() {
   run.str = str;
   run.total = str.length;
   run.placed = LSYS.place(geo, p3Origin());
-  camera.box = shiftedPlantBox();
+  camera.box = run.placed && run.placed.box;
   run.dur = clamp(str.length * program.step / 1000, .25, 12);
   if (program.step === 0) run.dur = .12;
   run.t0 = now();
@@ -634,7 +619,6 @@ function execute() {
     camera.set(MONITORS.p3.cx, MONITORS.p3.cy + 4, 1.65, .85);
     run.followAt = now() + 1.25;
   }
-  if (ui.appsLive) bringToFront('p3');
   return true;
 }
 
@@ -657,9 +641,8 @@ function updateRun(dt) {
       camera.followAt = t;
     }
     if (camera.follow) {
-      const sh = plantShift();
-      camera.tip = { x: run.tip.x + sh.x, y: run.tip.y + sh.y };
-      camera.top = run.top + sh.y;
+      camera.tip = { x: run.tip.x, y: run.tip.y };
+      camera.top = run.top;
     }
     if (run.p >= 1) {
       run.active = false; run.done = true; run.doneAt = now();
@@ -667,7 +650,7 @@ function updateRun(dt) {
       const framed = camera.follow;
       camera.follow = false;
       if (framed) {
-        const fb = shiftedPlantBox();
+        const fb = { ...run.placed.box };
         fb.y2 = Math.max(fb.y2, p3Origin().y + 96);
         camera.fitBox(fb);
       }
@@ -706,7 +689,7 @@ const camera = {
     this.follow = false;
     this.bounds = { x1: -160, y1: -120, x2: WORLD.w + 160, y2: WORLD.h };
     const room = { x1: 18, y1: 654, x2: 722, y2: 902 };
-    const b = shiftedPlantBox() || this.box;
+    const b = (run.placed && run.placed.box) || this.box;
     if (b) {
       this.fitBox({
         x1: Math.min(room.x1, b.x1), y1: Math.min(room.y1, b.y1),
@@ -975,14 +958,6 @@ function drawDust(t) {
    9. APPS — what each monitor's screen shows.
    --------------------------------------------------------------------------- */
 const screenPower = { p1: 0, p3: 0, p4: 0 };
-let zorder = ['p1', 'p4', 'p3'];
-function bringToFront(id) {
-  const i = zorder.indexOf(id);
-  if (i >= 0 && i < zorder.length - 1) {
-    zorder.splice(i, 1);
-    zorder.push(id);
-  }
-}
 const editor = { field: null, caret: 0, scroll: 0, hover: null };
 
 // One row per parameter: a label, then [ -  value  + ]. Button x positions are
@@ -1476,7 +1451,7 @@ function openFreeCard() {
     '~F=F+F--F+F~     EDGE FRACTAL (BALANCED TURNS REPLACE EACH SIDE)\n' +
     '~F=F[+F]F[-F]F~  BUSH (PAIRED BRACKETS GROW SYMMETRIC SHOOTS)\n' +
     '~X=F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n' +
-    'DRAG BEZELS TO MOVE MONITORS. 0 RESETS LAYOUT. ? REFERENCE. R REDRAW.',
+    'CLICK A SCREEN TO ZOOM IN. ESC RETURNS TO THE ROOM. ? REFERENCE.',
     '#dfe9ff', [{ label: 'HIDE', fn: null }]);
 }
 function startFree() {
@@ -1492,24 +1467,10 @@ function startFree() {
 }
 
 /* ---- session -------------------------------------------------------------
-   Reloading should not cost the reader their place. The program, lesson,
-   exercise marks and monitor layout survive a refresh; R only clears the
-   current drawing. Shift+R starts over.
+   Reloading should not cost the reader their place. The program, lesson and
+   exercise marks survive a refresh; R only clears the current drawing.
+   Shift+R starts over.
    -------------------------------------------------------------------------- */
-function moveMonitor(m, dx, dy) {
-  m.screen.x = clamp(m.screen.x + dx, -40, WORLD.w - m.screen.w + 40);
-  m.screen.y = clamp(m.screen.y + dy, 480, FLOOR_Y - 100);
-  m.cx = m.screen.x + m.screen.w / 2;
-  m.cy = m.screen.y + m.screen.h / 2;
-}
-function resetMonitors() {
-  for (const m of Object.values(MONITORS)) {
-    m.screen.x = m.home.x; m.screen.y = m.home.y;
-    m.cx = m.screen.x + m.screen.w / 2;
-    m.cy = m.screen.y + m.screen.h / 2;
-  }
-}
-
 const SESSION_KEY = 'lsys-primer-v3';
 let saveTimer = 0;
 function saveSession() {
@@ -1521,8 +1482,7 @@ function saveSession() {
       lesson: ui.lesson,
       passed: ui.passed.slice(0, LESSONS.length),
       stage: ui.stage === 'free' ? 'free' : 'play',
-      live: !!ui.live,
-      monitors: Object.fromEntries(Object.entries(MONITORS).map(([id, m]) => [id, { x: m.screen.x, y: m.screen.y }]))
+      live: !!ui.live
     }));
   } catch (e) { /* private mode, quota, file:// quirks: not worth a dialog */ }
 }
@@ -1540,17 +1500,6 @@ function restoreSession() {
   ui.stage = (d.stage === 'free' || ui.lesson >= LESSONS.length) ? 'free' : 'play';
   ui.appsLive = true;
   ui.live = !!d.live;
-  if (d.monitors) {
-    for (const [id, pos] of Object.entries(d.monitors)) {
-      const m = MONITORS[id];
-      if (m && pos) {
-        m.screen.x = clamp(pos.x, -40, WORLD.w - m.screen.w + 40);
-        m.screen.y = clamp(pos.y, 480, FLOOR_Y - 100);
-        m.cx = m.screen.x + m.screen.w / 2;
-        m.cy = m.screen.y + m.screen.h / 2;
-      }
-    }
-  }
   ui.execBase = run.executions;
   camera.overview();
   if (ui.live) renderInstant();
@@ -1774,19 +1723,8 @@ function screenHit(m, world) {
          world.y >= m.screen.y && world.y <= m.screen.y + m.screen.h;
 }
 function monitorAt(world) {
-  for (let i = zorder.length - 1; i >= 0; i--) {
-    const id = zorder[i];
-    if (screenHit(MONITORS[id], world)) return id;
-  }
-  return null;
-}
-function monitorFrameAt(world) {
-  for (let i = zorder.length - 1; i >= 0; i--) {
-    const id = zorder[i];
-    const m = MONITORS[id], s = m.screen, pad = m.bezel + 8;
-    if (screenHit(m, world)) continue;
-    if (world.x >= s.x - pad && world.x <= s.x + s.w + pad &&
-        world.y >= s.y - pad && world.y <= s.y + s.h + pad) return id;
+  for (const m of Object.values(MONITORS)) {
+    if (screenHit(m, world)) return m.phos.id;
   }
   return null;
 }
@@ -1842,8 +1780,6 @@ function updateHover(world) {
     ui.hover = 'lesson';
     return;
   }
-  const frameId = monitorFrameAt(world);
-  if (frameId && (ui.appsLive || frameId === 'p1')) { ui.hover = 'monitor'; return; }
   const id = monitorAt(world);
   if (!id) return;
   if (!ui.appsLive && id !== 'p1') return;   // before the first run only P1 has a control
@@ -1886,26 +1822,8 @@ function handlePointerDown(world, screenPt) {
   const inv = inventoryAt(screenPt);
   if (inv) {
     ui.mouse.drag.mode = 'none';
-    bringToFront(inv);
     if (inv !== 'p1') editor.field = null;
     if (ui.focus !== inv) { ui.focus = inv; camera.focus(inv); sClick(); }
-    return;
-  }
-  const frameId = monitorFrameAt(world);
-  if (frameId) {
-    if (!ui.appsLive && frameId !== 'p1') { ui.mouse.drag.mode = 'none'; return; }
-    initAudio();
-    bringToFront(frameId);
-    // The growing plant is cached in world coordinates anchored to P3's
-    // position at EXECUTE. Moving the monitor mid-run would tear it, so P3
-    // holds still until the growth finishes.
-    if (frameId === 'p3' && run.active) { ui.mouse.drag.mode = 'none'; return; }
-    ui.mouse.drag.mode = 'monitor';
-    ui.mouse.drag.id = frameId;
-    ui.mouse.drag.px = screenPt.x;
-    ui.mouse.drag.py = screenPt.y;
-    ui.mouse.drag.zoom = camera.zoom;
-    camera.anim = null;   // dragging a window should not fight a settling camera
     return;
   }
   const id = monitorAt(world);
@@ -1913,7 +1831,6 @@ function handlePointerDown(world, screenPt) {
     ui.mouse.drag.mode = 'screen';
     if (!ui.appsLive && id !== 'p1') return;
     initAudio();
-    bringToFront(id);
     const local = screenLocal(MONITORS[id], world);
     // A legible control under the pointer acts immediately without re-framing;
     // bare glass (or an LOD screen) brings the monitor into focus.
@@ -2088,15 +2005,6 @@ canvasEl.addEventListener('pointerdown', ev => {
   handlePointerDown(world, p);
 });
 window.addEventListener('pointerup', () => {
-  const d = ui.mouse.drag;
-  if (d && d.mode === 'monitor') {
-    if (!d.moved) {
-      ui.focus = d.id;
-      camera.focus(d.id);
-      sClick();
-    }
-    saveSessionSoon();
-  }
   ui.mouse.down = false;
   ui.mouse.drag = null;
 });
@@ -2107,10 +2015,7 @@ window.addEventListener('pointermove', ev => {
   const dx = p.x - d.x, dy = p.y - d.y;
   if (!d.moved && Math.abs(dx) + Math.abs(dy) <= 3) return;
   d.moved = true;
-  if (d.mode === 'monitor') {
-    moveMonitor(MONITORS[d.id], (p.x - d.px) / d.zoom, (p.y - d.py) / d.zoom);
-    d.px = p.x; d.py = p.y;
-  } else if (d.mode === 'camera') {
+  if (d.mode === 'camera') {
     camera.panBy(dx, dy);
   }
   d.x = p.x; d.y = p.y;
@@ -2166,12 +2071,6 @@ window.addEventListener('keydown', ev => {
       return;
     }
   }
-  if (ev.key === '0' && ui.appsLive) {
-    resetMonitors();
-    saveSessionSoon();
-    sClick();
-    return;
-  }
   if ((ev.key === '?' || ev.key === 'h' || ev.key === 'H') && ui.appsLive) {
     showCard('REFERENCE',
       'GRAMMAR: AN AXIOM AND RULES. EACH ITERATION REWRITES EVERY SYMBOL AT ONCE.\n' +
@@ -2179,12 +2078,9 @@ window.addEventListener('keydown', ev => {
       'ANY OTHER CAPITAL LETTER IS A VARIABLE. AN EMPTY RULE ERASES ITS SYMBOL.\n' +
       'TAPER SHORTENS THE STEP AT EACH BRACKET LEVEL.\n' +
       'STEP IS MILLISECONDS PER SYMBOL. GLOW IS AFTERGLOW DECAY TIME.\n' +
-      'ESC RETURNS TO THE ROOM. 0 RESETS MONITOR POSITIONS.\n' +
+      'ESC RETURNS TO THE ROOM.\n' +
       'A FINISHED DRAWING IS SCALED TO FIT THE ROOM; NOTHING ELSE IS ADDED.',
-      '#dfe9ff', [
-        { label: 'RESET LAYOUT', fn: () => { resetMonitors(); saveSessionSoon(); dismissCard(); } },
-        { label: 'HIDE', fn: null }
-      ]);
+      '#dfe9ff', [{ label: 'HIDE', fn: null }]);
     return;
   }
   if (ui.stage === 'free' && ev.key >= '1' && ev.key <= '6') {
@@ -2243,9 +2139,7 @@ function frame() {
   for (const m of Object.values(MONITORS)) drawPool(m, screenPower[m.phos.id]);
   if (run.placed) {
     ctx.imageSmoothingEnabled = camera.zoom < .95;
-    const shift = plantShift();
     ctx.save();
-    ctx.translate(shift.x, shift.y);
     ctx.drawImage(plantBase.c, -PLANT_PAD.x, -PLANT_PAD.y);
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = .85;
@@ -2254,7 +2148,7 @@ function frame() {
     ctx.imageSmoothingEnabled = false;
   }
   drawDust(t);
-  for (const id of zorder) drawMonitorBody(MONITORS[id], screenPower[id], t);
+  for (const m of Object.values(MONITORS)) drawMonitorBody(m, screenPower[m.phos.id], t);
   drawEmergence(t);
   ctx.restore();
   drawVignette();
@@ -2268,7 +2162,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-window.__P = { camera, run, program, ui, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram, resetMonitors, bringToFront,
+window.__P = { camera, run, program, ui, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram,
   clickWorld(wx, wy) {
     const c = document.getElementById('game');
     const r = c.getBoundingClientRect();
