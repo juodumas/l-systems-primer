@@ -3,13 +3,13 @@
 An interactive primer on Lindenmayer systems, set in a dark room.
 Plain HTML, CSS and JavaScript; no build step, no dependencies.
 
-Open `primer.html` directly in a browser; no server is required.
+Open `index.html` directly in a browser; no server is required.
 
 ## Files
 
 | file            | what it is |
 | --------------- | ---------- |
-| `primer.html`   | The primer. Markup and accessibility text only. |
+| `index.html`    | The primer. Markup and accessibility text only. |
 | `primer.css`    | Letterboxing and the 16:9 canvas. |
 | `primer.js`     | Everything else: room, CRTs, language, lessons. |
 
