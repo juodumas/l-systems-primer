@@ -42,12 +42,13 @@ the textbook examples:
 | symbol | action |
 | ------ | ------ |
 | `F` `G` | step forward, drawing |
-| `f`     | step forward, not drawing |
 | `+` `-` | turn by ANGLE (left / right) |
 | `[` `]` | push / pop the pen (position, heading, step length) |
 | other A-Z | variable: rewritten, not drawn |
 
-`X` and `Y` in the presets are pure variables. TAPER is not grammar: it is an
+`X` and `Y` in the presets are pure variables. The editor is caps-only: every
+symbol is a capital letter or a punctuation mark, which is exactly the legend on
+P4. TAPER is not grammar: it is an
 interpreter rule that shortens the step at every bracket level, so `1` is pure
 geometry and `.8` looks like a plant.
 

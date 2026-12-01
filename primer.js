@@ -261,7 +261,7 @@ const LSYS = (() => {
 
   // Turtle interpretation. Returns unit-space segments and a bounding box.
   // Action set (the whole vocabulary):
-  //   F G  forward, drawing        f  forward, not drawing
+  //   F G  forward, drawing
   //   + -  turn by the angle
   //   [ ]  push / pop the pen      everything else: rewrite-only variable
   // TAPER is a property of the interpreter: each bracket level shortens the
@@ -284,8 +284,6 @@ const LSYS = (() => {
         if (x < minX) minX = x; if (x > maxX) maxX = x;
         if (y < minY) minY = y; if (y > maxY) maxY = y;
         drew++;
-      } else if (c === 'f') {
-        x += Math.cos(a) * len; y += Math.sin(a) * len;
       } else if (c === '+') {
         a -= rad;
       } else if (c === '-') {
@@ -414,6 +412,28 @@ const run = {
 
 function invalidate() {
   run.error = '';
+  if (ui.live) renderInstant();
+}
+
+// LIVE mode: redraw the current program with no animation and no camera move.
+// It never counts as an execution, so it cannot complete a lesson.
+function renderInstant() {
+  if (run.active) return false;
+  const ex = expanded();
+  if (ex.big || ex.str.length > 20000) return false;
+  const geo = LSYS.turtle(ex.str, program.angle, program.taper);
+  if (!geo.drew) return false;
+  clearPlant();
+  const placed = LSYS.place(geo, ORIGIN);
+  for (const s of placed.segs) {
+    drawSegment(plantBase, s, MONITORS.p3.phos.main, 1.7, .95);
+    drawSegment(plantGlow, s, MONITORS.p3.phos.bright, 3.6, .50);
+  }
+  run.str = ex.str; run.total = ex.str.length;
+  run.last = { symbols: ex.str.length, segments: geo.drew, length: 0 };
+  run.done = true; run.active = false; run.doneAt = now(); run.glowDirty = true;
+  camera.box = placed.box;
+  return true;
 }
 
 // One expansion per distinct program, shared by EXECUTE and the P1 readout.
@@ -528,7 +548,7 @@ const camera = {
       return;
     }
     this.box = null;
-    this.set(370, 780, .82);
+    this.set(370, 796, .88);
   },
   focus(id) {
     const m = MONITORS[id];
@@ -756,6 +776,22 @@ function drawMonitorBody(m, power, t) {
   text(ctx, p.name + ' ' + p.role, x + 12, y + h - 12, p.dim, 1);
 }
 
+// Screen-space falloff. Keeps the corners of the room in the dark.
+let vignetteC = null;
+function drawVignette() {
+  if (!vignetteC) {
+    vignetteC = document.createElement('canvas');
+    vignetteC.width = W; vignetteC.height = H;
+    const g = vignetteC.getContext('2d');
+    const rg = g.createRadialGradient(W / 2, H * .46, H * .44, W / 2, H * .46, H * 1.02);
+    rg.addColorStop(0, 'rgba(0,0,0,0)');
+    rg.addColorStop(1, 'rgba(0,0,0,.52)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, W, H);
+  }
+  ctx.drawImage(vignetteC, 0, 0);
+}
+
 function drawDust(t) {
   ctx.save();
   for (const d of dust) {
@@ -802,7 +838,8 @@ const EDIT_LAYOUT = {
     { key: 'glow', label: 'GLOW', y: 78, x: 68, minus: 96, value: 108, plus: 118, step: .2, min: 0, max: 5, fmt: v => v.toFixed(1) },
     { key: 'taper', label: 'TAPER', y: 87, x: 4, minus: 40, value: 54, plus: 68, step: .05, min: .2, max: 1, fmt: v => v.toFixed(2) }
   ],
-  execute: { x: 40, y: 95, w: 96, h: 12 }
+  execute: { x: 22, y: 95, w: 96, h: 12 },
+  live: { x: 124, y: 95, w: 48, h: 12 }
 };
 
 function ruleList() { return Object.keys(program.rules); }
@@ -883,6 +920,13 @@ function drawP1(t) {
   g.strokeRect(b.x + .5, b.y + .5, b.w - 1, b.h - 1);
   if (hot) { g.fillStyle = 'rgba(200,255,221,.08)'; g.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2); }
   text(g, 'EXECUTE', b.x + b.w / 2, b.y + 3, hot ? p.bright : p.main, 1, 'center');
+
+  const lv = EDIT_LAYOUT.live;
+  const lhot = editor.hover === 'live';
+  g.strokeStyle = ui.live ? p.bright : (lhot ? p.main : p.dim);
+  g.strokeRect(lv.x + .5, lv.y + .5, lv.w - 1, lv.h - 1);
+  if (ui.live) { g.fillStyle = p.main; g.fillRect(lv.x + 4, lv.y + 4, 3, 3); }
+  text(g, 'LIVE', lv.x + 12, lv.y + 3, ui.live ? p.bright : (lhot ? p.main : p.dim), 1);
 
   if (run.error) text(g, run.error, 4, 103, p.bright, 1);
 }
@@ -987,7 +1031,6 @@ function short(s, n) { return s.length > n ? s.slice(0, n - 2) + '..' : s; }
 
 const LEGEND = [
   ['F G', 'DRAW'],
-  ['f', 'MOVE'],
   ['+ -', 'TURN'],
   ['[ ]', 'BRANCH'],
   ['A-Z', 'VARIABLE']
@@ -1015,9 +1058,9 @@ function drawP4(t) {
   g.fillStyle = p.dim; g.fillRect(4, 67, w - 8, 1);
 
   LEGEND.forEach((row, i) => {
-    const yy = 72 + i * 8;
+    const yy = 74 + i * 10;
     text(g, row[0], 4, yy, p.main, 1);
-    text(g, row[1], 34, yy, p.dim, 1);
+    text(g, row[1], 40, yy, p.dim, 1);
   });
 }
 
@@ -1037,6 +1080,7 @@ const ui = {
   stage: 'intro',       // intro | play | done | free
   execBase: 0,
   appsLive: false,
+  live: false,
   started: false
 };
 
@@ -1340,6 +1384,7 @@ function hitP1(local) {
     }
   }
   if (inRect(EDIT_LAYOUT.execute, local)) return 'execute';
+  if (inRect(EDIT_LAYOUT.live, local)) return 'live';
   return null;
 }
 function hitP3() { return 'execute'; }
@@ -1382,6 +1427,12 @@ function handleP1(local) {
   const hit = hitP1(local);
   if (!hit) { editor.field = null; return; }
   if (hit === 'execute') { execute(); return; }
+  if (hit === 'live') {
+    ui.live = !ui.live;
+    sClick();
+    if (ui.live) renderInstant();
+    return;
+  }
   if (hit === 'axiom') {
     editor.field = 'axiom';
     editor.caret = clamp(Math.round((local.x - EDIT_LAYOUT.axiom.valueX) / 6), 0, program.axiom.length);
@@ -1403,12 +1454,13 @@ function handleP1(local) {
     let v = program[key] + (dir === '+' ? prm.step : -prm.step);
     v = Math.round(v * 100) / 100;
     program[key] = clamp(v, prm.min, prm.max);
+    invalidate();
     sClick();
   }
 }
 
 /* ---- keyboard ------------------------------------------------------------ */
-const ALLOWED = /^[A-Za-z+\-\[\]f]$/;
+const ALLOWED = /^[A-Za-z+\-\[\]]$/;
 function editorKey(ev) {
   const e = editor;
   if (!e.field) {
@@ -1543,8 +1595,8 @@ window.addEventListener('keydown', ev => {
   if ((ev.key === '?' || ev.key === 'h' || ev.key === 'H') && ui.appsLive) {
     showCard('REFERENCE',
       'GRAMMAR: an axiom and rules. Each iteration rewrites every symbol at once. ' +
-      'TURTLE: F and G draw, f moves without drawing, + and - turn by ANGLE, [ ] save and restore the pen. ' +
-      'Any other letter is a variable. TAPER shortens the step at each bracket. ' +
+      'TURTLE: F and G draw, + and - turn by ANGLE, [ ] save and restore the pen. ' +
+      'Any other capital letter is a variable. TAPER shortens the step at each bracket. ' +
       'STEP is milliseconds per symbol; GLOW is how long the bright trail takes to fade. ' +
       'A finished drawing is scaled to fit the room; nothing else is added.',
       'CLOSE', '#dfe9ff', null);
@@ -1606,6 +1658,7 @@ function frame() {
   drawMonitorBody(MONITORS.p3, screenPower.p3, t);
   drawEmergence(t);
   ctx.restore();
+  drawVignette();
   if (ui.pending && t >= ui.pending.at) {
     const p = ui.pending; ui.pending = null;
     showCard(p.title, p.body, p.cta, p.color, p.onClose);
