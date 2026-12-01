@@ -1331,7 +1331,7 @@ const LESSONS = [
           '\n' +
           'A PEN READS THE RESULT, ONE SYMBOL AT A TIME.\n' +
           '~F~ MEANS: STEP FORWARD AND DRAW ONE STRAIGHT LINE.',
-    task: 'PRESS EXECUTE AND WATCH THE ~RESULT~.',
+    task: 'PRESS EXECUTE AND WATCH THE RESULT',
     check: () => true
   },
   {
