@@ -68,6 +68,25 @@ function beginScreen(m) {
   ctx.fillStyle = m.phos.glass;
   ctx.fillRect(0, 0, s.w, s.h);
   screenScanlines(m);
+  // Vignette and reflection belong to the glass, painted before the content.
+  // On top they would dim exactly the text the reader is trying to read.
+  const v = ctx.createRadialGradient(s.w / 2, s.h / 2, Math.min(s.w, s.h) * .30,
+    s.w / 2, s.h / 2, s.w * .64);
+  v.addColorStop(0, 'rgba(0,0,0,0)');
+  v.addColorStop(.72, 'rgba(0,0,0,.10)');
+  v.addColorStop(1, 'rgba(0,0,0,.46)');
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, s.w, s.h);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, s.w, s.h); ctx.clip();
+  ctx.fillStyle = 'rgba(190,220,255,.02)';
+  ctx.beginPath();
+  ctx.moveTo(0, 18);
+  ctx.lineTo(s.w, -4);
+  ctx.lineTo(s.w, 22);
+  ctx.lineTo(0, 46);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
   return ctx;
 }
 
@@ -879,43 +898,6 @@ function drawMonitorBody(m, power, t) {
   else if (m.phos.id === 'p3') drawP3(t);
   else drawP4(t);
 
-  // scanlines in device space: a 1px line every 3px, whatever the zoom
-  const dr = {
-    x: (s.x - camera.x) * camera.zoom * viewScale + canvas.width / 2,
-    y: (s.y - camera.y) * camera.zoom * viewScale + canvas.height / 2,
-    w: s.w * camera.zoom * viewScale,
-    h: s.h * camera.zoom * viewScale
-  };
-  if (ui.scanlines !== false) {
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = 'rgba(0,0,0,.09)';
-    for (let yy = Math.round(dr.y); yy < dr.y + dr.h; yy += 4) {
-      ctx.fillRect(Math.round(dr.x), yy, Math.round(dr.w), 1);
-    }
-    ctx.restore();
-  }
-
-  // vignette on the tube
-  const v = ctx.createRadialGradient(s.x + s.w / 2, s.y + s.h / 2, Math.min(s.w, s.h) * .25, s.x + s.w / 2, s.y + s.h / 2, s.w * .62);
-  v.addColorStop(0, 'rgba(0,0,0,0)');
-  v.addColorStop(.72, 'rgba(0,0,0,.16)');
-  v.addColorStop(1, 'rgba(0,0,0,.66)');
-  ctx.fillStyle = v;
-  ctx.fillRect(s.x, s.y, s.w, s.h);
-
-  // a lazy reflection across the glass
-  ctx.save();
-  ctx.beginPath(); ctx.rect(s.x, s.y, s.w, s.h); ctx.clip();
-  ctx.fillStyle = 'rgba(190,220,255,.022)';
-  ctx.beginPath();
-  ctx.moveTo(s.x, s.y + 18);
-  ctx.lineTo(s.x + s.w, s.y - 4);
-  ctx.lineTo(s.x + s.w, s.y + 22);
-  ctx.lineTo(s.x, s.y + 46);
-  ctx.closePath(); ctx.fill();
-  ctx.restore();
-
   // power led
   const led = .55 + .45 * Math.sin(t * 2 + m.cx);
   ctx.fillStyle = p.main;
@@ -1382,8 +1364,8 @@ function currentHint() {
   if (!l) return '';
   if (!run.active && ui.passed[ui.lesson]) {
     return run.done && run.str
-      ? 'SCROLL WHEEL   L LECTURE   THEN NEXT'
-      : 'DONE   L LECTURE   THEN NEXT';
+      ? 'SCROLL WHEEL   L LECTURE'
+      : 'EXERCISE DONE   L LECTURE';
   }
   if (run.done && run.str) return 'SCROLL THE STRING   L LECTURE';
   return l.task + '   L LECTURE';
@@ -1850,9 +1832,16 @@ function handlePointerDown(world, screenPt) {
   if (frameId) {
     initAudio();
     bringToFront(frameId);
+    // The growing plant is cached in world coordinates anchored to P3's
+    // position at EXECUTE. Moving the monitor mid-run would tear it, so P3
+    // holds still until the growth finishes.
+    if (frameId === 'p3' && run.active) return;
     ui.mouse.drag.mode = 'monitor';
     ui.mouse.drag.id = frameId;
-    ui.mouse.drag.world = world;
+    ui.mouse.drag.px = screenPt.x;
+    ui.mouse.drag.py = screenPt.y;
+    ui.mouse.drag.zoom = camera.zoom;
+    camera.anim = null;   // dragging a window should not fight a settling camera
     return;
   }
   const id = monitorAt(world);
@@ -2032,9 +2021,8 @@ window.addEventListener('pointermove', ev => {
   if (Math.abs(dx) + Math.abs(dy) > 3) {
     d.moved = true;
     if (d.mode === 'monitor') {
-      const world = camera.toWorld(p.x, p.y);
-      moveMonitor(MONITORS[d.id], world.x - d.world.x, world.y - d.world.y);
-      d.world = world;
+      moveMonitor(MONITORS[d.id], (p.x - d.px) / d.zoom, (p.y - d.py) / d.zoom);
+      d.px = p.x; d.py = p.y;
     } else if (d.mode === 'camera') {
       camera.panBy(dx, dy);
     }

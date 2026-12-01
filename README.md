@@ -40,8 +40,9 @@ the surprise: the camera follows the growing tip, then pulls back to frame the
 plant. After that the inventory row appears.
 
 The monitors are windows: drag a bezel (or its surrounding padding) to move it.
-The middle monitor carries its plant with it. Overlapping monitors come to the
-front when used.
+The middle monitor carries its plant with it; it holds still while a growth is
+running, because the growing plant is cached around the monitor's position.
+Overlapping monitors come to the front when used.
 
 ## The language
 
