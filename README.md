@@ -36,8 +36,9 @@ Three monitors, three jobs:
 * **P4 / TRACE** - the derivation S0, S1, S2... plus the symbol legend.
 
 Before the first lesson, P1 and P4 show arrows pointing at P3. The first run is
-the surprise: the camera follows the growing tip, then pulls back to frame the
-plant. After that the inventory row appears.
+the surprise and the only performance with a camera: it follows the growing
+tip, then pulls back to frame the plant. After that the inventory row appears,
+and every later run grows in place without touching the view.
 
 The monitors are windows: drag a bezel (or its surrounding padding) to move it.
 The middle monitor carries its plant with it; it holds still while a growth is

@@ -615,9 +615,11 @@ function execute() {
   run.active = true;
   run.glowDirty = true;
   run.last = { symbols: str.length, segments: geo.drew, length: run.dur };
-  camera.follow = true;
+  // The camera follows exactly one performance: the intro. Every later run
+  // grows where the reader is already looking and leaves the view alone.
+  camera.follow = ui.stage === 'intro';
   camera.followAt = now();
-  camera.set(MONITORS.p3.cx, MONITORS.p3.cy - 4, 1.25);
+  if (camera.follow) camera.set(MONITORS.p3.cx, MONITORS.p3.cy - 4, 1.25);
   if (ui.appsLive) { ui.focus = 'p3'; bringToFront('p3'); }
   return true;
 }
@@ -636,20 +638,25 @@ function updateRun(dt) {
       run.tip.x = s.x2; run.tip.y = s.y2;
       run.top = Math.min(run.top, s.y1, s.y2);
     }
-    const sh = plantShift();
-    camera.tip = { x: run.tip.x + sh.x, y: run.tip.y + sh.y };
-    camera.top = run.top + sh.y;
+    if (camera.follow) {
+      const sh = plantShift();
+      camera.tip = { x: run.tip.x + sh.x, y: run.tip.y + sh.y };
+      camera.top = run.top + sh.y;
+    }
     if (run.p >= 1) {
       run.active = false; run.done = true; run.doneAt = now();
       run.scroll = 0;
+      const framed = camera.follow;
       camera.follow = false;
-      const sh = plantShift();
-      const fb = {
-        x1: run.placed.box.x1 + sh.x, y1: run.placed.box.y1 + sh.y,
-        x2: run.placed.box.x2 + sh.x, y2: run.placed.box.y2 + sh.y
-      };
-      fb.y2 = Math.max(fb.y2, p3Origin().y + 96);
-      camera.fitBox(fb);
+      if (framed) {
+        const sh = plantShift();
+        const fb = {
+          x1: run.placed.box.x1 + sh.x, y1: run.placed.box.y1 + sh.y,
+          x2: run.placed.box.x2 + sh.x, y2: run.placed.box.y2 + sh.y
+        };
+        fb.y2 = Math.max(fb.y2, p3Origin().y + 96);
+        camera.fitBox(fb);
+      }
       sDone();
       onRunComplete();
     }
@@ -1041,7 +1048,7 @@ function drawP1(t) {
       // the empty slot
       const focus = editor.field === 'new';
       text(g, '?=', 4, y, focus ? p.bright : p.dim, 1);
-      if (focus && Math.sin(t * 6) > 0) g.fillRect(4, y, 4, 7);
+      if (focus) drawCaret(g, 4, y, p);
       text(g, 'NEW', 24, y, p.dim, 1);
     }
   }
@@ -1080,9 +1087,10 @@ function drawP1(t) {
 }
 
 function drawCaret(g, x, y, p) {
+  // An underline, not a block: a block hides the character under it.
   if (Math.sin(now() * 6) > -.2) {
     g.fillStyle = p.bright;
-    g.fillRect(Math.round(x), y, 3, 7);
+    g.fillRect(Math.round(x), Math.round(y) + 8, 5, 1);
   }
 }
 
