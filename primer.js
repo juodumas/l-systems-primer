@@ -48,36 +48,120 @@ const MONITORS = {
   p3: { phos: PHOS.p3, screen: { x: 272, y: 686, w: 196, h: 128 }, bezel: 20 },
   p4: { phos: PHOS.p4, screen: { x: 520, y: 712, w: 176, h: 112 }, bezel: 18 }
 };
-for (const m of Object.values(MONITORS)) {
+const MONITOR_LIST = Object.values(MONITORS);
+for (const m of MONITOR_LIST) {
   m.cx = m.screen.x + m.screen.w / 2;
   m.cy = m.screen.y + m.screen.h / 2;
+  m.glassCache = { c: null, g: null, x0: 0, y0: 0, w: 0, h: 0, cw: 0, ch: 0, cx: NaN, cy: NaN, zoom: NaN, vigGrad: null, pat: null };
+}
+
+let scanlineTile = null;
+function scanlinePatternFor(g) {
+  if (!scanlineTile) {
+    scanlineTile = document.createElement('canvas');
+    scanlineTile.width = 1; scanlineTile.height = 3;
+    const sg = scanlineTile.getContext('2d');
+    sg.fillStyle = 'rgba(0,0,0,.13)';
+    sg.fillRect(0, 0, 1, 1);
+  }
+  return g.createPattern(scanlineTile, 'repeat');
+}
+
+// Cache each monitor's static glass layer (fill, scanlines, radial vignette,
+// reflection) at exact device pixels for the current camera transform.
+function ensureScreenGlass(m) {
+  const s = m.screen;
+  const sc = camera.zoom * viewScale;
+  const rx = (s.x - camera.x) * sc + canvas.width / 2;
+  const ry = (s.y - camera.y) * sc + canvas.height / 2;
+  const rw = s.w * sc, rh = s.h * sc;
+  const x0 = Math.max(0, Math.floor(rx));
+  const y0 = Math.max(0, Math.floor(ry));
+  const x1 = Math.min(canvas.width, Math.ceil(rx + rw));
+  const y1 = Math.min(canvas.height, Math.ceil(ry + rh));
+  const bw = x1 - x0, bh = y1 - y0;
+  if (bw <= 0 || bh <= 0) return null;
+  const gc = m.glassCache;
+  if (gc.c && gc.cw === canvas.width && gc.ch === canvas.height &&
+      gc.cx === camera.x && gc.cy === camera.y && gc.zoom === camera.zoom) {
+    return gc;
+  }
+  if (!gc.c) {
+    gc.c = document.createElement('canvas');
+    gc.c.width = bw; gc.c.height = bh;
+    gc.g = gc.c.getContext('2d', { alpha: false });
+  } else if (gc.c.width !== bw || gc.c.height !== bh) {
+    gc.c.width = bw; gc.c.height = bh;
+  }
+  const g = gc.g;
+  if (!gc.pat) gc.pat = scanlinePatternFor(g);
+  if (!gc.vigGrad) {
+    const r0 = Math.min(s.w, s.h) * .30, r1 = s.w * .64;
+    const v = g.createRadialGradient(s.w / 2, s.h / 2, 0, s.w / 2, s.h / 2, r1);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(r0 / r1, 'rgba(0,0,0,0)');
+    v.addColorStop((r0 + .72 * (r1 - r0)) / r1, 'rgba(0,0,0,.10)');
+    v.addColorStop(1, 'rgba(0,0,0,.46)');
+    gc.vigGrad = v;
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = m.phos.glass;
+  g.fillRect(0, 0, bw, bh);
+  // Scanlines belong to the glass, painted under the phosphor text.
+  const scanY0 = Math.round(ry);
+  const scanH = Math.ceil(ry + rh) - scanY0;
+  if (scanH > 0) {
+    g.setTransform(1, 0, 0, 1, 0, scanY0 - y0);
+    g.fillStyle = gc.pat;
+    g.fillRect(0, 0, bw, scanH);
+  }
+  // Vignette and reflection belong to the glass, painted before the content.
+  g.setTransform(sc, 0, 0, sc, rx - x0, ry - y0);
+  g.fillStyle = gc.vigGrad;
+  g.fillRect(0, 0, s.w, s.h);
+  g.fillStyle = 'rgba(190,220,255,.02)';
+  g.beginPath();
+  g.moveTo(0, 18);
+  g.lineTo(s.w, -4);
+  g.lineTo(s.w, 22);
+  g.lineTo(0, 46);
+  g.closePath(); g.fill();
+  gc.x0 = x0; gc.y0 = y0; gc.w = bw; gc.h = bh;
+  gc.cw = canvas.width; gc.ch = canvas.height;
+  gc.cx = camera.x; gc.cy = camera.y; gc.zoom = camera.zoom;
+  return gc;
 }
 
 // Each screen is drawn straight into the scene, in world coordinates, at the
 // full backing-store resolution. Text snaps its glyph pixels to the device
 // grid, so legibility is the same at every camera zoom instead of depending on
 // which integer upscale the monitor happens to be at.
-function beginScreen(m) {
+let screenGlassCached = true;
+function drawScreenGlassDirect(m) {
   const s = m.screen;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(s.x, s.y, s.w, s.h);
-  ctx.clip();
-  ctx.translate(s.x, s.y);
+  const sc = camera.zoom * viewScale;
+  const rx = (s.x - camera.x) * sc + canvas.width / 2;
+  const ry = (s.y - camera.y) * sc + canvas.height / 2;
+  const rw = s.w * sc, rh = s.h * sc;
+  const x0 = Math.max(0, Math.floor(rx));
+  const y0 = Math.max(0, Math.floor(ry));
+  const x1 = Math.min(canvas.width, Math.ceil(rx + rw));
+  const y1 = Math.min(canvas.height, Math.ceil(ry + rh));
+  const bw = x1 - x0, bh = y1 - y0;
+  if (bw <= 0 || bh <= 0) return;
   ctx.fillStyle = m.phos.glass;
   ctx.fillRect(0, 0, s.w, s.h);
-  screenScanlines(m);
-  // Vignette and reflection belong to the glass, painted before the content.
-  // On top they would dim exactly the text the reader is trying to read.
-  const v = ctx.createRadialGradient(s.w / 2, s.h / 2, Math.min(s.w, s.h) * .30,
-    s.w / 2, s.h / 2, s.w * .64);
-  v.addColorStop(0, 'rgba(0,0,0,0)');
-  v.addColorStop(.72, 'rgba(0,0,0,.10)');
-  v.addColorStop(1, 'rgba(0,0,0,.46)');
-  ctx.fillStyle = v;
+  const scanY0 = Math.round(ry);
+  const scanH = Math.ceil(ry + rh) - scanY0;
+  if (scanH > 0) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, scanY0);
+    ctx.fillStyle = getRoomGrads(ctx).scanPat;
+    ctx.fillRect(x0, 0, bw, scanH);
+    ctx.restore();
+  }
+  ctx.fillStyle = getRoomGrads(ctx).glassVig[m.phos.id];
   ctx.fillRect(0, 0, s.w, s.h);
-  ctx.save();
-  ctx.beginPath(); ctx.rect(0, 0, s.w, s.h); ctx.clip();
   ctx.fillStyle = 'rgba(190,220,255,.02)';
   ctx.beginPath();
   ctx.moveTo(0, 18);
@@ -85,27 +169,28 @@ function beginScreen(m) {
   ctx.lineTo(s.w, 22);
   ctx.lineTo(0, 46);
   ctx.closePath(); ctx.fill();
-  ctx.restore();
-  return ctx;
 }
 
-// Scanlines belong to the glass, so they are painted under the phosphor text.
-// Over the text they would chop every glyph into dashes at some zoom levels.
-function screenScanlines(m) {
+function beginScreen(m) {
   const s = m.screen;
-  const dr = {
-    x: (s.x - camera.x) * camera.zoom * viewScale + canvas.width / 2,
-    y: (s.y - camera.y) * camera.zoom * viewScale + canvas.height / 2,
-    w: s.w * camera.zoom * viewScale,
-    h: s.h * camera.zoom * viewScale
-  };
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = 'rgba(0,0,0,.13)';
-  for (let yy = Math.round(dr.y); yy < dr.y + dr.h; yy += 3) {
-    ctx.fillRect(Math.round(dr.x), yy, Math.round(dr.w), 1);
+  ctx.beginPath();
+  ctx.rect(s.x, s.y, s.w, s.h);
+  ctx.clip();
+  if (screenGlassCached) {
+    const sg = ensureScreenGlass(m);
+    if (sg) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(sg.c, sg.x0, sg.y0);
+      ctx.restore();
+    }
+    ctx.translate(s.x, s.y);
+  } else {
+    ctx.translate(s.x, s.y);
+    drawScreenGlassDirect(m);
   }
-  ctx.restore();
+  return ctx;
 }
 function endScreen() { ctx.restore(); }
 function lodActive() {
@@ -131,13 +216,16 @@ const live = document.getElementById('live');
 // text and linework are sharp at any window size. `viewScale` is device pixels
 // per world unit.
 let viewScale = 1;
+let canvasRect = null;
 function fitCanvas() {
   const r = canvasEl.getBoundingClientRect();
+  canvasRect = r;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = Math.max(320, Math.round(r.width * dpr));
   const h = Math.max(180, Math.round(r.height * dpr));
   if (canvasEl.width !== w || canvasEl.height !== h) {
     canvasEl.width = w; canvasEl.height = h;
+    ctx.imageSmoothingEnabled = false;
   }
   viewScale = w / W;
 }
@@ -205,8 +293,25 @@ const FONT_SRC = {
   '>': '01000/00100/00010/00001/00010/00100/01000',
   ' ': '00000/00000/00000/00000/00000/00000/00000'
 };
-const FONT = {};
-for (const [ch, rows] of Object.entries(FONT_SRC)) FONT[ch] = rows.split('/').map(r => r.split('').map(c => c === '1'));
+const FONT_RUNS = {};
+for (const [ch, rows] of Object.entries(FONT_SRC)) {
+  const runs = [];
+  const lines = rows.split('/');
+  for (let r = 0; r < 7; r++) {
+    const row = lines[r];
+    let c = 0;
+    while (c < 5) {
+      if (row[c] !== '1') { c++; continue; }
+      let c2 = c;
+      while (c2 + 1 < 5 && row[c2 + 1] === '1') c2++;
+      runs.push(r, c, c2 + 1);
+      c = c2 + 1;
+    }
+  }
+  FONT_RUNS[ch] = runs;
+}
+const _rowY = new Int32Array(7);
+const _rowH = new Int32Array(7);
 
 function textWidth(s, scale = 1) {
   const n = String(s).length;
@@ -214,38 +319,42 @@ function textWidth(s, scale = 1) {
 }
 function text(g, s, x, y, color = '#c8ffdd', scale = 1, align = 'left', alpha = 1) {
   s = String(s).toUpperCase();
-  if (!s.length) return;
+  const len = s.length;
+  if (!len) return;
   let ox = Math.round(x);
   if (align === 'center') ox = Math.round(x - textWidth(s, scale) / 2);
   else if (align === 'right') ox = Math.round(x - textWidth(s, scale));
   const oy = Math.round(y);
   const m = g.getTransform();
-  const path = new Path2D();
-  for (let i = 0; i < s.length; i++) {
-    const rows = FONT[s[i]] || FONT['?'];
-    for (let r = 0; r < 7; r++) {
-      const row = rows[r];
-      let c = 0;
-      while (c < 5) {
-        if (!row[c]) { c++; continue; }
-        let c2 = c;
-        while (c2 + 1 < 5 && row[c2 + 1]) c2++;
-        const dx = Math.round(m.a * (ox + c * scale) + m.e);
-        const dx2 = Math.round(m.a * (ox + (c2 + 1) * scale) + m.e);
-        const dy = Math.round(m.d * (oy + r * scale) + m.f);
-        const dy2 = Math.round(m.d * (oy + (r + 1) * scale) + m.f);
-        path.rect(dx, dy, Math.max(1, dx2 - dx), Math.max(1, dy2 - dy));
-        c = c2 + 1;
+  const ma = m.a, md = m.d, me = m.e, mf = m.f;
+  const sa = ma * scale;
+  let py = Math.round(md * oy + mf);
+  for (let r = 0; r < 7; r++) {
+    const py2 = Math.round(md * (oy + (r + 1) * scale) + mf);
+    _rowY[r] = py;
+    _rowH[r] = Math.max(1, py2 - py);
+    py = py2;
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const prevAlpha = alpha !== 1 ? g.globalAlpha : 1;
+  if (alpha !== 1) g.globalAlpha = alpha;
+  g.fillStyle = color;
+  for (let i = 0; i < len; i++) {
+    const ch = s[i];
+    if (ch !== ' ') {
+      const runs = FONT_RUNS[ch] || FONT_RUNS['?'];
+      const bx = ma * ox + me;
+      for (let k = 0; k < runs.length; k += 3) {
+        const r = runs[k];
+        const dx = Math.round(bx + runs[k + 1] * sa);
+        const dx2 = Math.round(bx + runs[k + 2] * sa);
+        g.fillRect(dx, _rowY[r], Math.max(1, dx2 - dx), _rowH[r]);
       }
     }
     ox += 6 * scale;
   }
-  g.save();
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  g.globalAlpha = alpha;
-  g.fillStyle = color;
-  g.fill(path);
-  g.restore();
+  if (alpha !== 1) g.globalAlpha = prevAlpha;
+  g.setTransform(ma, m.b, m.c, md, me, mf);
 }
 /* ---------------------------------------------------------------------------
    3. UTIL
@@ -486,12 +595,27 @@ function drawSegment(layer, s, color, width, alpha) {
   g.globalAlpha = 1;
 }
 
+function plantCrop() {
+  const b = run.placed.box;
+  const pad = 6;
+  const sx = clamp(Math.floor(b.x1 + PLANT_PAD.x - pad), 0, plantBase.c.width);
+  const sy = clamp(Math.floor(b.y1 + PLANT_PAD.y - pad), 0, plantBase.c.height);
+  const sx2 = clamp(Math.ceil(b.x2 + PLANT_PAD.x + pad), sx, plantBase.c.width);
+  const sy2 = clamp(Math.ceil(b.y2 + PLANT_PAD.y + pad), sy, plantBase.c.height);
+  return { sx, sy, sw: sx2 - sx, sh: sy2 - sy, dx: sx - PLANT_PAD.x, dy: sy - PLANT_PAD.y };
+}
+
 function fadeGlow(dt) {
   const g = plantGlow.g;
   g.save();
   g.globalCompositeOperation = 'destination-out';
   g.fillStyle = `rgba(0,0,0,${clamp(dt / Math.max(.2, program.glow), 0, 1)})`;
-  g.fillRect(-PLANT_PAD.x, -PLANT_PAD.y, plantGlow.c.width, plantGlow.c.height);
+  if (run.placed) {
+    const c = plantCrop();
+    if (c.sw > 0 && c.sh > 0) g.fillRect(c.dx, c.dy, c.sw, c.sh);
+  } else {
+    g.fillRect(-PLANT_PAD.x, -PLANT_PAD.y, plantGlow.c.width, plantGlow.c.height);
+  }
   g.restore();
 }
 
@@ -779,10 +903,10 @@ const camera = {
     else this.y = (b.y1 + b.y2) / 2;
     if (!this.anim && !this.follow) { this.tx = this.x; this.ty = this.y; }
   },
-  apply() {
-    ctx.translate(W / 2, H / 2);
-    ctx.scale(this.zoom, this.zoom);
-    ctx.translate(-this.x, -this.y);
+  apply(g = ctx) {
+    g.translate(W / 2, H / 2);
+    g.scale(this.zoom, this.zoom);
+    g.translate(-this.x, -this.y);
   },
   toWorld(sx, sy) {
     return {
@@ -814,84 +938,130 @@ const dust = [];
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   for (let i = 0; i < 90; i++) {
-    dust.push({
-      x: 30 + rnd() * 700, y: 200 + rnd() * 700,
-      s: .3 + rnd() * 1.1, ph: rnd() * TAU, sp: .1 + rnd() * .3
-    });
+    const x = 30 + rnd() * 700, y = 200 + rnd() * 700;
+    const s = .3 + rnd() * 1.1, ph = rnd() * TAU, sp = .1 + rnd() * .3;
+    let best = 0;
+    for (const m of MONITOR_LIST) {
+      const dx = (x - m.cx) / (m.screen.w * .8);
+      const dy = (y - m.cy) / (m.screen.h * 1.4);
+      best = Math.max(best, 1 - Math.sqrt(dx * dx + dy * dy));
+    }
+    if (best > 0) dust.push({ x, y, s, ph, sp, best });
   }
 })();
 
-function drawBackdrop(t) {
-  const g = ctx.createLinearGradient(0, 0, 0, WORLD.h);
-  g.addColorStop(0, '#010202');
-  g.addColorStop(.55, '#030505');
-  g.addColorStop(.85, '#050807');
-  g.addColorStop(1, '#020303');
-  ctx.fillStyle = g;
-  ctx.fillRect(-1600, 0, WORLD.w + 3200, WORLD.h);
+// Precompute static gradients per target context (one-point concentric radial
+// gradients with r0=0 avoid two-point conical shading in software Skia).
+const roomGrads = new WeakMap();
+function getRoomGrads(g) {
+  let rg = roomGrads.get(g);
+  if (rg) return rg;
+  // Merged vertical sky + floor gradient (wg stops at y=840, floor starts at 876).
+  const bg = g.createLinearGradient(0, 0, 0, WORLD.h);
+  bg.addColorStop(0, '#010202');
+  bg.addColorStop(.55, '#030505');
+  bg.addColorStop((FLOOR_Y - 10) / WORLD.h, '#050707');
+  bg.addColorStop((FLOOR_Y - 10 + (WORLD.h - FLOOR_Y + 10) * .25) / WORLD.h, '#070b0a');
+  bg.addColorStop(.85, '#070b0a');
+  bg.addColorStop(1, '#030504');
 
-  // the faintest suggestion of a back wall
-  const wg = ctx.createRadialGradient(370, 520, 40, 370, 520, 520);
+  const wg = g.createRadialGradient(370, 520, 0, 370, 520, 520);
   wg.addColorStop(0, 'rgba(18,30,25,.10)');
+  wg.addColorStop(40 / 520, 'rgba(18,30,25,.10)');
   wg.addColorStop(1, 'rgba(18,30,25,0)');
-  ctx.fillStyle = wg;
-  ctx.fillRect(-1600, 60, WORLD.w + 3200, 780);
-  // floor
-  const fg = ctx.createLinearGradient(0, FLOOR_Y - 10, 0, WORLD.h);
-  fg.addColorStop(0, 'rgba(10,16,14,0)');
-  fg.addColorStop(.25, 'rgba(9,14,12,.55)');
-  fg.addColorStop(1, 'rgba(3,5,4,.9)');
-  ctx.fillStyle = fg;
-  ctx.fillRect(-1600, FLOOR_Y - 10, WORLD.w + 3200, WORLD.h - FLOOR_Y + 10);
-  ctx.fillStyle = 'rgba(90,130,110,.05)';
-  ctx.fillRect(-1600, FLOOR_Y, WORLD.w + 3200, 1);
-  ctx.fillStyle = 'rgba(0,0,0,.5)';
-  ctx.fillRect(-1600, FLOOR_Y + 1, WORLD.w + 3200, 2);
+
+  const pools = {}, shadows = {};
+  for (const m of MONITOR_LIST) {
+    const id = m.phos.id, p = m.phos, r = m.screen.w * .95;
+    const pg = g.createRadialGradient(0, 0, 0, 0, 0, r);
+    pg.addColorStop(0, p.bloom + '.13)');
+    pg.addColorStop(4 / r, p.bloom + '.13)');
+    pg.addColorStop((4 + .5 * (r - 4)) / r, p.bloom + '.05)');
+    pg.addColorStop(1, p.bloom + '0)');
+    pools[id] = pg;
+
+    const sw = (m.screen.w + m.bezel * 2) * .72;
+    const sh = g.createRadialGradient(0, 0, 0, 0, 0, sw);
+    sh.addColorStop(0, 'rgba(0,0,0,.7)');
+    sh.addColorStop(10 / sw, 'rgba(0,0,0,.7)');
+    sh.addColorStop(1, 'rgba(0,0,0,0)');
+    shadows[id] = sh;
+  }
+
+  const o = p3Origin(), ep = MONITORS.p3.phos;
+  const emerg = g.createRadialGradient(o.x, o.y, 0, o.x, o.y, 70);
+  emerg.addColorStop(0, ep.bloom + '.10)');
+  emerg.addColorStop(2 / 70, ep.bloom + '.10)');
+  emerg.addColorStop(1, ep.bloom + '0)');
+
+  const glassVig = {};
+  for (const m of MONITOR_LIST) {
+    const s = m.screen, r0 = Math.min(s.w, s.h) * .30, r1 = s.w * .64;
+    const v = g.createRadialGradient(s.w / 2, s.h / 2, 0, s.w / 2, s.h / 2, r1);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(r0 / r1, 'rgba(0,0,0,0)');
+    v.addColorStop((r0 + .72 * (r1 - r0)) / r1, 'rgba(0,0,0,.10)');
+    v.addColorStop(1, 'rgba(0,0,0,.46)');
+    glassVig[m.phos.id] = v;
+  }
+
+  rg = { bg, wg, pools, shadows, emerg, glassVig, scanPat: scanlinePatternFor(g) };
+  roomGrads.set(g, rg);
+  return rg;
 }
 
-function drawPool(m, power) {
-  const s = m.screen, p = m.phos;
-  ctx.save();
-  ctx.translate(m.cx, FLOOR_Y + 12);
-  ctx.scale(1, .18);
-  const r = s.w * .95;
-  const g = ctx.createRadialGradient(0, 0, 4, 0, 0, r);
-  g.addColorStop(0, p.bloom + (.13 * power) + ')');
-  g.addColorStop(.5, p.bloom + (.05 * power) + ')');
-  g.addColorStop(1, p.bloom + '0)');
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
-  ctx.restore();
+function drawBackdrop(g) {
+  const rg = getRoomGrads(g);
+  g.fillStyle = rg.bg;
+  g.fillRect(-1600, 0, WORLD.w + 3200, WORLD.h);
+
+  // the faintest suggestion of a back wall (zero outside radius 520)
+  g.fillStyle = rg.wg;
+  g.fillRect(370 - 520, 60, 1040, 780);
+
+  // floor hairline
+  g.fillStyle = 'rgba(90,130,110,.05)';
+  g.fillRect(-1600, FLOOR_Y, WORLD.w + 3200, 1);
+  g.fillStyle = 'rgba(0,0,0,.5)';
+  g.fillRect(-1600, FLOOR_Y + 1, WORLD.w + 3200, 2);
 }
 
-function drawMonitorBody(m, power, t) {
+function drawPool(g, m, power) {
+  const r = m.screen.w * .95;
+  g.save();
+  g.translate(m.cx, FLOOR_Y + 12);
+  g.scale(1, .18);
+  g.globalAlpha = power;
+  g.fillStyle = getRoomGrads(g).pools[m.phos.id];
+  g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill();
+  g.restore();
+}
+
+function drawMonitorShell(g, m, power) {
   const s = m.screen, b = m.bezel, p = m.phos;
   const x = s.x - b, y = s.y - b, w = s.w + b * 2, h = s.h + b * 2;
-  const side = (m.phos.id === 'p1') ? -7 : (m.phos.id === 'p4') ? 7 : 0;
+  const side = (p.id === 'p1') ? -7 : (p.id === 'p4') ? 7 : 0;
 
   // contact shadow
-  ctx.save();
-  ctx.translate(m.cx, Math.min(FLOOR_Y + 4, y + h + 8));
-  ctx.scale(1, .12);
-  const sh = ctx.createRadialGradient(0, 0, 10, 0, 0, w * .72);
-  sh.addColorStop(0, 'rgba(0,0,0,.7)');
-  sh.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = sh;
-  ctx.beginPath(); ctx.arc(0, 0, w * .72, 0, TAU); ctx.fill();
-  ctx.restore();
+  g.save();
+  g.translate(m.cx, Math.min(FLOOR_Y + 4, y + h + 8));
+  g.scale(1, .12);
+  g.fillStyle = getRoomGrads(g).shadows[p.id];
+  g.beginPath(); g.arc(0, 0, w * .72, 0, TAU); g.fill();
+  g.restore();
 
   // side cheek (the arc)
   if (side) {
     const sx = side < 0 ? x : x + w;
-    ctx.fillStyle = '#050807';
-    ctx.beginPath();
-    ctx.moveTo(sx, y + 6);
-    ctx.lineTo(sx + side, y + 12);
-    ctx.lineTo(sx + side, y + h - 2);
-    ctx.lineTo(sx, y + h);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(70,100,86,.10)';
-    ctx.fillRect(side < 0 ? sx - 1 : sx + 1, y + 14, 1, h - 18);
+    g.fillStyle = '#050807';
+    g.beginPath();
+    g.moveTo(sx, y + 6);
+    g.lineTo(sx + side, y + 12);
+    g.lineTo(sx + side, y + h - 2);
+    g.lineTo(sx, y + h);
+    g.closePath(); g.fill();
+    g.fillStyle = 'rgba(70,100,86,.10)';
+    g.fillRect(side < 0 ? sx - 1 : sx + 1, y + 14, 1, h - 18);
   }
 
   // feet: only when the casing is near the floor; a floating monitor keeps none
@@ -899,84 +1069,196 @@ function drawMonitorBody(m, power, t) {
   const gap = FLOOR_Y - fy;
   const foot = clamp(gap, 0, 64);
   if (gap > 2 && gap < 90) {
-    ctx.fillStyle = '#040605';
-    ctx.fillRect(x + 18, fy - 2, 26, foot + 2);
-    ctx.fillRect(x + w - 44, fy - 2, 26, foot + 2);
-    ctx.fillStyle = 'rgba(60,90,76,.10)';
-    ctx.fillRect(x + 18, fy - 2, 26, 1);
-    ctx.fillRect(x + w - 44, fy - 2, 26, 1);
+    g.fillStyle = '#040605';
+    g.fillRect(x + 18, fy - 2, 26, foot + 2);
+    g.fillRect(x + w - 44, fy - 2, 26, foot + 2);
+    g.fillStyle = 'rgba(60,90,76,.10)';
+    g.fillRect(x + 18, fy - 2, 26, 1);
+    g.fillRect(x + w - 44, fy - 2, 26, 1);
   }
 
   // casing
-  ctx.fillStyle = '#070a09';
-  ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = '#111714';
-  ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
-  ctx.fillStyle = 'rgba(255,255,255,.02)';
-  ctx.fillRect(x + 2, y + 2, w - 4, 1);
-  ctx.fillStyle = 'rgba(0,0,0,.55)';
-  ctx.fillRect(x + 2, y + h - 3, w - 4, 2);
-  ctx.fillStyle = '#0a0f0c';
-  ctx.fillRect(x + b - 5, y + b - 5, s.w + 10, s.h + 10);
+  g.fillStyle = '#070a09';
+  g.fillRect(x, y, w, h);
+  g.fillStyle = '#111714';
+  g.fillRect(x + 1, y + 1, w - 2, h - 2);
+  g.fillStyle = 'rgba(255,255,255,.02)';
+  g.fillRect(x + 2, y + 2, w - 4, 1);
+  g.fillStyle = 'rgba(0,0,0,.55)';
+  g.fillRect(x + 2, y + h - 3, w - 4, 2);
+  g.fillStyle = '#0a0f0c';
+  g.fillRect(x + b - 5, y + b - 5, s.w + 10, s.h + 10);
 
   // phosphor spill on the bezel
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = p.bloom + (.05 * power) + ')';
-  ctx.fillRect(x + b - 7, y + b - 7, s.w + 14, 3);
-  ctx.fillRect(x + b - 7, y + b - 7, 3, s.h + 14);
-  ctx.restore();
+  g.save();
+  g.globalCompositeOperation = 'lighter';
+  g.fillStyle = p.bloom + (.05 * power) + ')';
+  g.fillRect(x + b - 7, y + b - 7, s.w + 14, 3);
+  g.fillRect(x + b - 7, y + b - 7, 3, s.h + 14);
+  g.restore();
 
-  // screen glass, contents rendered live at device resolution
-  if (m.phos.id === 'p1') drawP1(t);
-  else if (m.phos.id === 'p3') drawP3(t);
-  else drawP4(t);
+  // chin label
+  const chin = p.name ? p.name + ' ' + p.role : p.role;
+  g.fillStyle = 'rgba(0,0,0,.28)';
+  g.fillRect(x + 10, y + h - 13, textWidth(chin) + 4, 9);
+  text(g, chin, x + 12, y + h - 12, p.dim, 1);
+}
 
+function drawMonitorScreen(m, power, t, applyVig, useGlassCache) {
+  const s = m.screen, b = m.bezel, p = m.phos;
+  const sg = useGlassCache ? ensureScreenGlass(m) : null;
+  if (!useGlassCache || sg) {
+    if (p.id === 'p1') drawP1(t);
+    else if (p.id === 'p3') drawP3(t);
+    else drawP4(t);
+    if (p.id === 'p3' && applyVig) drawEmergence(ctx, true);
+    if (applyVig && sg) applyVignetteToScreen(m, sg);
+  }
   // power led
+  const x = s.x - b, y = s.y - b, w = s.w + b * 2, h = s.h + b * 2;
   const led = .55 + .45 * Math.sin(t * 2 + m.cx);
   ctx.fillStyle = p.main;
   ctx.globalAlpha = .25 + .6 * led * power;
   ctx.fillRect(x + w - 14, y + h - 9, 2, 2);
   ctx.globalAlpha = 1;
-
-  // chin label
-  const chin = p.name ? p.name + ' ' + p.role : p.role;
-  ctx.fillStyle = 'rgba(0,0,0,.28)';
-  ctx.fillRect(x + 10, y + h - 13, textWidth(chin) + 4, 9);
-  text(ctx, chin, x + 12, y + h - 12, p.dim, 1);
 }
 
-// Screen-space falloff. Keeps the corners of the room in the dark.
-let vignetteC = null;
-function drawVignette() {
-  if (!vignetteC) {
-    vignetteC = document.createElement('canvas');
-    vignetteC.width = W; vignetteC.height = H;
-    const g = vignetteC.getContext('2d');
-    const rg = g.createRadialGradient(W / 2, H * .46, H * .44, W / 2, H * .46, H * 1.02);
-    rg.addColorStop(0, 'rgba(0,0,0,0)');
-    rg.addColorStop(1, 'rgba(0,0,0,.52)');
-    g.fillStyle = rg;
-    g.fillRect(0, 0, W, H);
+// Screen-space falloff at 1:1 device resolution so compositing never scales or
+// filters. The inner inscribed square has alpha=0 and is skipped completely.
+let vignetteC = null, vigInner = null;
+function ensureVignette() {
+  const cw = canvas.width, ch = canvas.height;
+  if (vignetteC && vignetteC.width === cw && vignetteC.height === ch) return;
+  if (!vignetteC) vignetteC = document.createElement('canvas');
+  vignetteC.width = cw; vignetteC.height = ch;
+  const g = vignetteC.getContext('2d');
+  const cx = W / 2 * viewScale, cy = H * .46 * viewScale;
+  const r0 = H * .44 * viewScale, r1 = H * 1.02 * viewScale;
+  const rg = g.createRadialGradient(cx, cy, 0, cx, cy, r1);
+  rg.addColorStop(0, 'rgba(0,0,0,0)');
+  rg.addColorStop(r0 / r1, 'rgba(0,0,0,0)');
+  rg.addColorStop(1, 'rgba(0,0,0,.52)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, cw, ch);
+  const half = Math.max(0, Math.floor(r0 * Math.SQRT1_2) - 2);
+  vigInner = {
+    x1: Math.max(0, Math.ceil(cx - half)),
+    x2: Math.min(cw, Math.floor(cx + half)),
+    y1: Math.max(0, Math.ceil(cy - half)),
+    y2: Math.min(ch, Math.floor(cy + half))
+  };
+}
+function drawVignette(g = ctx) {
+  ensureVignette();
+  const cw = canvas.width, ch = canvas.height;
+  const { x1, x2, y1, y2 } = vigInner;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (y1 > 0) g.drawImage(vignetteC, 0, 0, cw, y1, 0, 0, cw, y1);
+  if (y2 < ch) g.drawImage(vignetteC, 0, y2, cw, ch - y2, 0, y2, cw, ch - y2);
+  const mh = y2 - y1;
+  if (mh > 0) {
+    if (x1 > 0) g.drawImage(vignetteC, 0, y1, x1, mh, 0, y1, x1, mh);
+    if (x2 < cw) g.drawImage(vignetteC, x2, y1, cw - x2, mh, x2, y1, cw - x2, mh);
   }
-  ctx.drawImage(vignetteC, 0, 0);
+  g.restore();
 }
-
-function drawDust(t) {
+function applyVignetteToScreen(m, sg) {
+  ensureVignette();
+  const { x1, x2, y1, y2 } = vigInner;
+  if (sg.x0 >= x1 && sg.x0 + sg.w <= x2 && sg.y0 >= y1 && sg.y0 + sg.h <= y2) return;
+  const s = m.screen;
   ctx.save();
-  for (const d of dust) {
-    const tw = .25 + .75 * (.5 + .5 * Math.sin(t * d.sp * 2 + d.ph));
-    let best = 0;
-    for (const m of Object.values(MONITORS)) {
-      const dx = (d.x - m.cx) / (m.screen.w * .8);
-      const dy = (d.y - m.cy) / (m.screen.h * 1.4);
-      best = Math.max(best, 1 - Math.sqrt(dx * dx + dy * dy));
-    }
-    if (best <= 0) continue;
-    ctx.fillStyle = `rgba(180,220,200,${.05 + .22 * best * tw})`;
-    ctx.fillRect(d.x + Math.sin(t * d.sp + d.ph) * 3, d.y - (t * 4 * d.sp) % 40, 1, 1);
-  }
+  ctx.beginPath();
+  ctx.rect(s.x, s.y, s.w, s.h);
+  ctx.clip();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(vignetteC, sg.x0, sg.y0, sg.w, sg.h, sg.x0, sg.y0, sg.w, sg.h);
   ctx.restore();
+}
+
+// Cache the static room frame (backdrop, floor pools, settled plant, monitor
+// casings, emergence glow and vignette) at 1:1 device resolution. When the
+// camera is stationary, each frame starts with one unscaled opaque copy.
+const bgCache = {
+  c: null, g: null,
+  w: 0, h: 0, cx: NaN, cy: NaN, zoom: NaN,
+  p1: -1, p3: -1, p4: -1, mode: '', plant: null
+};
+function ensureBgCache(mode, settledPlant) {
+  const cw = canvas.width, ch = canvas.height;
+  const b = bgCache;
+  if (b.c && b.w === cw && b.h === ch &&
+      b.cx === camera.x && b.cy === camera.y && b.zoom === camera.zoom &&
+      b.p1 === screenPower.p1 && b.p3 === screenPower.p3 && b.p4 === screenPower.p4 &&
+      b.mode === mode && b.plant === settledPlant) {
+    return b.c;
+  }
+  if (!b.c) {
+    b.c = document.createElement('canvas');
+    b.c.width = cw; b.c.height = ch;
+    b.g = b.c.getContext('2d', { alpha: false });
+  } else if (b.c.width !== cw || b.c.height !== ch) {
+    b.c.width = cw; b.c.height = ch;
+  }
+  const g = b.g;
+  g.imageSmoothingEnabled = false;
+  // Clear only if the viewport reaches outside the world backdrop bounds.
+  const hw = W / 2 / camera.zoom, hh = H / 2 / camera.zoom;
+  if (camera.y - hh < 0 || camera.y + hh > WORLD.h ||
+      camera.x - hw < -1600 || camera.x + hw > WORLD.w + 1600) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, cw, ch);
+  }
+  g.setTransform(viewScale, 0, 0, viewScale, 0, 0);
+  g.save();
+  camera.apply(g);
+  drawBackdrop(g);
+  for (const m of MONITOR_LIST) drawPool(g, m, screenPower[m.phos.id]);
+  if (mode === 'settled') {
+    if (settledPlant) {
+      const c = plantCrop();
+      if (c.sw > 0 && c.sh > 0) {
+        g.imageSmoothingEnabled = camera.zoom < .95;
+        g.drawImage(plantBase.c, c.sx, c.sy, c.sw, c.sh, c.dx, c.dy, c.sw, c.sh);
+        g.imageSmoothingEnabled = false;
+      }
+    }
+    for (const m of MONITOR_LIST) drawMonitorShell(g, m, screenPower[m.phos.id]);
+    drawEmergence(g, false);
+    g.restore();
+    drawVignette(g);
+  } else {
+    g.restore();
+  }
+  b.w = cw; b.h = ch;
+  b.cx = camera.x; b.cy = camera.y; b.zoom = camera.zoom;
+  b.p1 = screenPower.p1; b.p3 = screenPower.p3; b.p4 = screenPower.p4;
+  b.mode = mode; b.plant = settledPlant;
+  return b.c;
+}
+
+function inAnyMonitorCasing(px, py) {
+  for (let i = 0; i < MONITOR_LIST.length; i++) {
+    const m = MONITOR_LIST[i], s = m.screen, b = m.bezel;
+    if (px >= s.x - b && px <= s.x + s.w + b && py >= s.y - b && py <= s.y + s.h + b) return true;
+  }
+  return false;
+}
+
+function drawDust(t, skipMonitors) {
+  ctx.fillStyle = '#b4dcc8';
+  for (let i = 0; i < dust.length; i++) {
+    const d = dust[i];
+    const px = d.x + Math.sin(t * d.sp + d.ph) * 3;
+    const py = d.y - (t * 4 * d.sp) % 40;
+    if (skipMonitors && inAnyMonitorCasing(px, py)) continue;
+    const tw = .25 + .75 * (.5 + .5 * Math.sin(t * d.sp * 2 + d.ph));
+    ctx.globalAlpha = .05 + .22 * d.best * tw;
+    ctx.fillRect(px, py, 1, 1);
+  }
+  ctx.globalAlpha = 1;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1320,18 +1602,33 @@ function drawP4(t) {
   }
   if (counts) text(g, counts, w - 4, 14, p.main, 1, 'right');
 
-  // generation k
+  // generation k (batched by row and color)
   trace.scroll = clamp(trace.scroll, 0, traceMaxScroll());
   const vis = TRACE.cols * TRACE.rowsSk;
   const slice = cur.slice(trace.scroll, trace.scroll + vis);
-  for (let i = 0; i < slice.length; i++) {
-    const row = Math.floor(i / TRACE.cols), col = i % TRACE.cols;
-    const x = 4 + col * TRACE.pitch, y = TRACE.skY + row * TRACE.line;
-    const idx = trace.scroll + i;
-    const invert = idx === trace.hover || idx === trace.pin;
-    if (invert) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 8); }
-    const color = invert ? '#04070c' : (traceRule(slice[i]) ? p.bright : p.dim);
-    text(g, slice[i], x, y, color, 1);
+  for (let row = 0; row < TRACE.rowsSk; row++) {
+    const r0 = row * TRACE.cols;
+    if (r0 >= slice.length) break;
+    const r1 = Math.min(r0 + TRACE.cols, slice.length);
+    const y = TRACE.skY + row * TRACE.line;
+    let brightStr = '', dimStr = '', hasBright = false, hasDim = false;
+    for (let i = r0; i < r1; i++) {
+      const idx = trace.scroll + i;
+      const ch = slice[i];
+      if (idx === trace.hover || idx === trace.pin) {
+        const x = 4 + (i - r0) * TRACE.pitch;
+        g.fillStyle = p.main;
+        g.fillRect(x - 1, y - 1, 7, 8);
+        text(g, ch, x, y, '#04070c', 1);
+        brightStr += ' '; dimStr += ' ';
+      } else if (traceRule(ch)) {
+        brightStr += ch; dimStr += ' '; hasBright = true;
+      } else {
+        brightStr += ' '; dimStr += ch; hasDim = true;
+      }
+    }
+    if (hasDim) text(g, dimStr, 4, y, p.dim, 1);
+    if (hasBright) text(g, brightStr, 4, y, p.bright, 1);
   }
 
   // divider: what generation k becomes
@@ -1354,12 +1651,25 @@ function drawP4(t) {
   }
   if (gen < maxGen) {
     if (base > 0) text(g, '..', w - 4, TRACE.divY, p.dim, 1, 'right');
-    for (let i = 0; i < viewLen && base + i < win.out.length; i++) {
-      const row = Math.floor(i / TRACE.cols), col = i % TRACE.cols;
-      const x = 4 + col * TRACE.pitch, y = TRACE.nextY + row * TRACE.line;
-      const hot = span && base + i >= span.start && base + i < span.end;
-      if (hot) { g.fillStyle = p.main; g.fillRect(x - 1, y - 1, 7, 8); }
-      text(g, win.out[base + i], x, y, hot ? '#04070c' : p.main, 1);
+    const total = Math.min(viewLen, win.out.length - base);
+    for (let row = 0; row < TRACE.rowsNext; row++) {
+      const r0 = row * TRACE.cols;
+      if (r0 >= total) break;
+      const r1 = Math.min(r0 + TRACE.cols, total);
+      const y = TRACE.nextY + row * TRACE.line;
+      const abs0 = base + r0, abs1 = base + r1;
+      const h0 = span ? Math.max(abs0, span.start) : abs1;
+      const h1 = span ? Math.min(abs1, span.end) : abs1;
+      if (h0 < h1) {
+        if (abs0 < h0) text(g, win.out.slice(abs0, h0), 4, y, p.main, 1);
+        const hx = 4 + (h0 - abs0) * TRACE.pitch;
+        g.fillStyle = p.main;
+        g.fillRect(hx - 1, y - 1, (h1 - h0) * TRACE.pitch + 1, 8);
+        text(g, win.out.slice(h0, h1), hx, y, '#04070c', 1);
+        if (h1 < abs1) text(g, win.out.slice(h1, abs1), 4 + (h1 - abs0) * TRACE.pitch, y, p.main, 1);
+      } else {
+        text(g, win.out.slice(abs0, abs1), 4, y, p.main, 1);
+      }
     }
   } else {
     text(g, d.complete ? 'FINAL STRING' : 'TOO BIG TO FINISH', 4, TRACE.nextY, p.bright, 1);
@@ -1710,17 +2020,19 @@ function drawHUD(t) {
   ctx.restore();
 }
 
-function drawEmergence(t) {
-  const p = MONITORS.p3.phos;
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
+function drawEmergence(g = ctx, clipP3 = false) {
   const o = p3Origin();
-  const g = ctx.createRadialGradient(o.x, o.y, 2, o.x, o.y, 70);
-  g.addColorStop(0, p.bloom + '.10)');
-  g.addColorStop(1, p.bloom + '0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(o.x - 70, o.y - 70, 140, 140);
-  ctx.restore();
+  g.save();
+  if (clipP3) {
+    const s = MONITORS.p3.screen;
+    g.beginPath();
+    g.rect(s.x, s.y, s.w, s.h);
+    g.clip();
+  }
+  g.globalCompositeOperation = 'lighter';
+  g.fillStyle = getRoomGrads(g).emerg;
+  g.fillRect(o.x - 70, o.y - 70, 140, 140);
+  g.restore();
 }
 
 /* ---- card ---------------------------------------------------------------- */
@@ -1728,30 +2040,38 @@ function cardLines(c) {
   return String(c.body).split('\n');
 }
 function drawRichLine(g, line, x, y, base, hot) {
-  let px = x, on = false;
+  let px = x, on = false, start = 0;
   const dark = '#04160c';
-  for (const ch of line) {
-    if (ch === '~') { on = !on; continue; }
-    if (on) {
-      g.fillStyle = hot;
-      g.fillRect(px - 1, y - 1, 7, 9);
-      text(g, ch, px, y, dark, 1);
-    } else {
-      text(g, ch, px, y, base, 1);
+  for (let i = 0; i <= line.length; i++) {
+    if (i < line.length && line[i] !== '~') continue;
+    if (i > start) {
+      const seg = line.slice(start, i);
+      if (on) {
+        g.fillStyle = hot;
+        g.fillRect(px - 1, y - 1, seg.length * 6 + 1, 9);
+        text(g, seg, px, y, dark, 1);
+      } else {
+        text(g, seg, px, y, base, 1);
+      }
+      px += seg.length * 6;
     }
-    px += 6;
+    on = !on;
+    start = i + 1;
   }
 }
 
 function cardMetrics(c) {
+  if (c._met) return c._met;
   const lines = cardLines(c);
   let bw = textWidth(c.title || '');
   for (const ln of lines) bw = Math.max(bw, textWidth(String(ln).replace(/~/g, '')));
   const w = clamp(bw + 28, 260, 470);
   const h = 27 + lines.length * 10 + 20;
-  return { lines, w, h, x: 14, y: H - h - 14 };
+  c._met = { lines, w, h, x: 14, y: H - h - 14 };
+  return c._met;
 }
 function cardButtonRects(c, met) {
+  if (c._rects) return c._rects;
   const rects = [];
   let x = met.x + met.w - 14;
   for (let i = c.buttons.length - 1; i >= 0; i--) {
@@ -1761,61 +2081,103 @@ function cardButtonRects(c, met) {
     rects[i] = { x, y: met.y + met.h - 22, w: bw, h: 14 };
     x -= 6;
   }
+  c._rects = rects;
   return rects;
 }
+let cardCache = { c: null, g: null, card: null, hover: -2, scale: 0, ox: 0, oy: 0 };
 function drawCard(t) {
   const c = ui.card;
   if (!c) return;
   const met = cardMetrics(c);
   const { lines, w, h, x, y } = met;
-  const pad = 14;
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,.45)';
-  ctx.fillRect(x + 5, y + 5, w, h);
-  ctx.fillStyle = 'rgba(3,6,5,.97)';
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = c.color;
-  ctx.globalAlpha = .75;
-  ctx.strokeRect(x + .5, y + .5, w - 1, h - 1);
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = c.color;
-  ctx.globalAlpha = .18;
-  ctx.fillRect(x + 1, y + 1, w - 2, 1);
-  ctx.globalAlpha = 1;
-  text(ctx, c.title, x + pad, y + 9, c.color, 1);
-  lines.forEach((ln, i) => drawRichLine(ctx, ln, x + pad, y + 24 + i * 10, '#dcebe2', c.color));
-  const rects = cardButtonRects(c, met);
-  c.buttons.forEach((b, i) => {
-    const r = rects[i];
-    const hot = ui.cardHover === i;
-    ctx.strokeStyle = hot ? c.color : 'rgba(120,150,135,.5)';
-    ctx.strokeRect(r.x + .5, r.y + .5, r.w - 1, r.h - 1);
-    if (hot) {
-      ctx.fillStyle = c.color;
-      ctx.globalAlpha = .12;
-      ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
-      ctx.globalAlpha = 1;
+  const cc = cardCache;
+  if (!cc.c || cc.card !== c || cc.hover !== ui.cardHover || cc.scale !== viewScale) {
+    const ox = Math.floor(x * viewScale);
+    const oy = Math.floor(y * viewScale);
+    const bw = Math.ceil((x + w + 5) * viewScale) - ox;
+    const bh = Math.ceil((y + h + 5) * viewScale) - oy;
+    if (!cc.c) {
+      cc.c = document.createElement('canvas');
+      cc.c.width = bw; cc.c.height = bh;
+      cc.g = cc.c.getContext('2d');
+    } else if (cc.c.width !== bw || cc.c.height !== bh) {
+      cc.c.width = bw; cc.c.height = bh;
     }
-    text(ctx, b.label, r.x + 7, r.y + 4, hot ? c.color : '#a8c0b2', 1);
-  });
+    const g = cc.g;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, bw, bh);
+    g.setTransform(viewScale, 0, 0, viewScale, -ox, -oy);
+    const pad = 14;
+    g.fillStyle = 'rgba(0,0,0,.45)';
+    g.fillRect(x + 5, y + 5, w, h);
+    g.fillStyle = 'rgba(3,6,5,.97)';
+    g.fillRect(x, y, w, h);
+    g.strokeStyle = c.color;
+    g.globalAlpha = .75;
+    g.strokeRect(x + .5, y + .5, w - 1, h - 1);
+    g.globalAlpha = 1;
+    g.fillStyle = c.color;
+    g.globalAlpha = .18;
+    g.fillRect(x + 1, y + 1, w - 2, 1);
+    g.globalAlpha = 1;
+    text(g, c.title, x + pad, y + 9, c.color, 1);
+    lines.forEach((ln, i) => drawRichLine(g, ln, x + pad, y + 24 + i * 10, '#dcebe2', c.color));
+    const rects = cardButtonRects(c, met);
+    c.buttons.forEach((b, i) => {
+      const r = rects[i];
+      const hot = ui.cardHover === i;
+      g.strokeStyle = hot ? c.color : 'rgba(120,150,135,.5)';
+      g.strokeRect(r.x + .5, r.y + .5, r.w - 1, r.h - 1);
+      if (hot) {
+        g.fillStyle = c.color;
+        g.globalAlpha = .12;
+        g.fillRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+        g.globalAlpha = 1;
+      }
+      text(g, b.label, r.x + 7, r.y + 4, hot ? c.color : '#a8c0b2', 1);
+    });
+    cc.card = c; cc.hover = ui.cardHover; cc.scale = viewScale;
+    cc.ox = ox; cc.oy = oy;
+  }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(cc.c, cc.ox, cc.oy);
   ctx.restore();
 }
 
 /* ---- cursor -------------------------------------------------------------- */
 const CURSOR = ['X.......', 'XX......', 'X#X.....', 'X##X....', 'X###X...', 'X####X..', 'X##XXX..', 'X#X.X#X.', 'XX..X#X.', '.....XX.'];
 const CURSOR_HAND = ['..XX....', '.X##X...', '.X##X...', 'XX##XX..', 'X#####X.', '.X####X.', '.X####X.', '..X##X..', '...XX...'];
+function cursorRuns(rows) {
+  const dark = [], light = [];
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    let c = 0;
+    while (c < row.length) {
+      const ch = row[c];
+      if (ch === '.') { c++; continue; }
+      let c2 = c;
+      while (c2 + 1 < row.length && row[c2 + 1] === ch) c2++;
+      (ch === 'X' ? dark : light).push(c, r, c2 - c + 1);
+      c = c2 + 1;
+    }
+  }
+  return { dark, light };
+}
+const CURSOR_RUNS = cursorRuns(CURSOR);
+const CURSOR_HAND_RUNS = cursorRuns(CURSOR_HAND);
 function drawCursor() {
   if (!ui.mouse.visible) return;
   const hand = !!ui.hover;
-  const rows = hand ? CURSOR_HAND : CURSOR;
+  const runs = hand ? CURSOR_HAND_RUNS : CURSOR_RUNS;
   const x = Math.round(ui.mouse.x) - 1, y = Math.round(ui.mouse.y) - 1;
-  for (let r = 0; r < rows.length; r++) {
-    for (let c = 0; c < rows[r].length; c++) {
-      const ch = rows[r][c];
-      if (ch === '.') continue;
-      ctx.fillStyle = ch === 'X' ? '#050807' : (hand ? '#c8ffdd' : '#d6c9a3');
-      ctx.fillRect(x + c, y + r, 1, 1);
-    }
+  ctx.fillStyle = '#050807';
+  for (let i = 0; i < runs.dark.length; i += 3) {
+    ctx.fillRect(x + runs.dark[i], y + runs.dark[i + 1], runs.dark[i + 2], 1);
+  }
+  ctx.fillStyle = hand ? '#c8ffdd' : '#d6c9a3';
+  for (let i = 0; i < runs.light.length; i += 3) {
+    ctx.fillRect(x + runs.light[i], y + runs.light[i + 1], runs.light[i + 2], 1);
   }
 }
 
@@ -1829,7 +2191,8 @@ function screenHit(m, world) {
          world.y >= m.screen.y && world.y <= m.screen.y + m.screen.h;
 }
 function monitorAt(world) {
-  for (const m of Object.values(MONITORS)) {
+  for (let i = 0; i < MONITOR_LIST.length; i++) {
+    const m = MONITOR_LIST[i];
     if (screenHit(m, world)) return m.phos.id;
   }
   return null;
@@ -2092,7 +2455,7 @@ function cycleField(dir) {
 
 /* ---- global input wiring ------------------------------------------------- */
 function toCanvas(ev) {
-  const r = canvasEl.getBoundingClientRect();
+  const r = canvasRect || (canvasRect = canvasEl.getBoundingClientRect());
   return { x: (ev.clientX - r.left) * W / r.width, y: (ev.clientY - r.top) * H / r.height };
 }
 canvasEl.addEventListener('pointermove', ev => {
@@ -2235,13 +2598,15 @@ function resetRun() {
   sThunk();
 }
 function updatePower(dt) {
+  if (screenPower.p1 === 1 && screenPower.p3 === 1 && screenPower.p4 === 1) return;
   const k = 1 - Math.exp(-dt * 6);
-  screenPower.p1 = lerp(screenPower.p1, 1, k);
-  screenPower.p3 = lerp(screenPower.p3, 1, k);
-  screenPower.p4 = lerp(screenPower.p4, 1, k);
+  screenPower.p1 = screenPower.p1 > .999 ? 1 : lerp(screenPower.p1, 1, k);
+  screenPower.p3 = screenPower.p3 > .999 ? 1 : lerp(screenPower.p3, 1, k);
+  screenPower.p4 = screenPower.p4 > .999 ? 1 : lerp(screenPower.p4, 1, k);
 }
 
 let lastT = now();
+let prevCamX = NaN, prevCamY = NaN, prevCamZ = NaN;
 function frame() {
   const t = now();
   const dt = Math.min(.05, t - lastT);
@@ -2249,29 +2614,72 @@ function frame() {
   camera.update(dt);
   updateRun(dt);
   updatePower(dt);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
-  ctx.save();
-  camera.apply();
-  drawBackdrop(t);
-  for (const m of Object.values(MONITORS)) drawPool(m, screenPower[m.phos.id]);
-  if (run.placed) {
-    ctx.imageSmoothingEnabled = camera.zoom < .95;
+  const camStill = camera.x === prevCamX && camera.y === prevCamY && camera.zoom === prevCamZ;
+  prevCamX = camera.x; prevCamY = camera.y; prevCamZ = camera.zoom;
+  const livePlant = !!(run.placed && (run.active || run.glowDirty));
+  const settledPlant = (!livePlant && run.placed) ? run.placed : null;
+
+  if (camStill) {
+    const mode = livePlant ? 'live' : 'settled';
+    const bg = ensureBgCache(mode, settledPlant);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(bg, 0, 0);
+    ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
     ctx.save();
-    ctx.drawImage(plantBase.c, -PLANT_PAD.x, -PLANT_PAD.y);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = .85;
-    ctx.drawImage(plantGlow.c, -PLANT_PAD.x, -PLANT_PAD.y);
-    ctx.restore();
-    ctx.imageSmoothingEnabled = false;
+    camera.apply(ctx);
+  } else {
+    const hw = W / 2 / camera.zoom, hh = H / 2 / camera.zoom;
+    if (camera.y - hh < 0 || camera.y + hh > WORLD.h ||
+        camera.x - hw < -1600 || camera.x + hw > WORLD.w + 1600) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
+    ctx.save();
+    camera.apply(ctx);
+    drawBackdrop(ctx);
+    for (let i = 0; i < MONITOR_LIST.length; i++) {
+      const m = MONITOR_LIST[i];
+      drawPool(ctx, m, screenPower[m.phos.id]);
+    }
   }
-  drawDust(t);
-  for (const m of Object.values(MONITORS)) drawMonitorBody(m, screenPower[m.phos.id], t);
-  drawEmergence(t);
-  ctx.restore();
-  drawVignette();
+
+  if (!camStill || livePlant) {
+    if (run.placed) {
+      const c = plantCrop();
+      if (c.sw > 0 && c.sh > 0) {
+        ctx.imageSmoothingEnabled = camera.zoom < .95;
+        ctx.save();
+        ctx.drawImage(plantBase.c, c.sx, c.sy, c.sw, c.sh, c.dx, c.dy, c.sw, c.sh);
+        if (run.glowDirty) {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = .85;
+          ctx.drawImage(plantGlow.c, c.sx, c.sy, c.sw, c.sh, c.dx, c.dy, c.sw, c.sh);
+        }
+        ctx.restore();
+        ctx.imageSmoothingEnabled = false;
+      }
+    }
+    drawDust(t, false);
+    screenGlassCached = camStill;
+    for (let i = 0; i < MONITOR_LIST.length; i++) {
+      const m = MONITOR_LIST[i], pw = screenPower[m.phos.id];
+      drawMonitorShell(ctx, m, pw);
+      drawMonitorScreen(m, pw, t, false, camStill);
+    }
+    drawEmergence(ctx, false);
+    ctx.restore();
+    drawVignette(ctx);
+  } else {
+    screenGlassCached = true;
+    drawDust(t, true);
+    for (let i = 0; i < MONITOR_LIST.length; i++) {
+      const m = MONITOR_LIST[i];
+      drawMonitorScreen(m, screenPower[m.phos.id], t, true, true);
+    }
+    ctx.restore();
+  }
   if (ui.pending && t >= ui.pending.at) {
     const p = ui.pending; ui.pending = null;
     showCard(p.title, p.body, p.color, p.buttons, p.opts);
