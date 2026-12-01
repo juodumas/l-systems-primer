@@ -2135,7 +2135,10 @@ canvasEl.addEventListener('contextmenu', ev => ev.preventDefault());
 window.addEventListener('keydown', ev => {
   if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }
   if (ui.card) {
-    if (ev.key === 'Escape') dismissCard();
+    if (ev.key === 'Escape') { dismissCard(); return; }
+    // The room behind a card is live: clicks already pass through to GRAMMAR,
+    // so the editor must keep its keys while the lecture is open.
+    if (ui.focus === 'p1' && editor.field && editorKey(ev)) { ev.preventDefault(); return; }
     return;
   }
   if (ui.focus === 'p1' && editor.field) {
