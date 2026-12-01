@@ -38,9 +38,9 @@ function p3Origin() {
 }
 
 const PHOS = {
-  p1: { id: 'p1', name: 'P1', role: 'GRAMMAR', main: '#3dff88', dim: '#1a5c33', bright: '#c8ffdd', glass: '#04160c', bloom: 'rgba(60,255,140,' },
-  p3: { id: 'p3', name: 'P3', role: 'GROWTH',  main: '#ffb648', dim: '#6b4415', bright: '#ffe6b8', glass: '#160d02', bloom: 'rgba(255,170,60,' },
-  p4: { id: 'p4', name: 'P4', role: 'TRACE',   main: '#dfe9ff', dim: '#43506b', bright: '#ffffff', glass: '#080b12', bloom: 'rgba(200,220,255,' }
+  p1: { id: 'p1', name: '', role: 'GRAMMAR', main: '#3dff88', dim: '#1a5c33', bright: '#c8ffdd', glass: '#04160c', bloom: 'rgba(60,255,140,' },
+  p3: { id: 'p3', name: '', role: 'RESULT',  main: '#ffb648', dim: '#6b4415', bright: '#ffe6b8', glass: '#160d02', bloom: 'rgba(255,170,60,' },
+  p4: { id: 'p4', name: '', role: 'TRACE',   main: '#dfe9ff', dim: '#43506b', bright: '#ffffff', glass: '#080b12', bloom: 'rgba(200,220,255,' }
 };
 
 const MONITORS = {
@@ -115,8 +115,8 @@ function lodActive() {
 function drawLodScreen(m, status) {
   const g = beginScreen(m), p = m.phos;
   const w = m.screen.w, h = m.screen.h;
-  text(g, p.name, w / 2, h / 2 - 24, p.main, 2, 'center');
-  text(g, p.role, w / 2, h / 2 - 4, p.dim, 2, 'center');
+  if (p.name) text(g, p.name, w / 2, h / 2 - 24, p.main, 2, 'center');
+  text(g, p.role, w / 2, p.name ? h / 2 - 4 : h / 2 - 14, p.main, 2, 'center');
   if (status) text(g, status, w / 2, h - 16, p.main, 2, 'center');
   endScreen();
 }
@@ -932,7 +932,7 @@ function drawMonitorBody(m, power, t) {
   ctx.globalAlpha = 1;
 
   // chin label
-  const chin = p.name + ' ' + p.role;
+  const chin = p.name ? p.name + ' ' + p.role : p.role;
   ctx.fillStyle = 'rgba(0,0,0,.28)';
   ctx.fillRect(x + 10, y + h - 13, textWidth(chin) + 4, 9);
   text(ctx, chin, x + 12, y + h - 12, p.dim, 1);
@@ -1206,15 +1206,15 @@ function drawP3(t) {
   const m = MONITORS.p3, p = m.phos;
   if (!ui.appsLive && !run.active && !run.done) { drawArrowScreen(m, 'left', t); return; }
   if (lodActive()) {
-    drawLodScreen(m, run.error ? 'ERROR' : run.active ? Math.round(run.p * 100) + 'PCT' : (run.done && run.str) ? 'FINAL' : 'READY');
+    drawLodScreen(m, run.error ? 'ERROR' : run.active ? Math.round(run.p * 100) + 'PCT' : (run.done && run.str) ? 'DONE' : 'READY');
     return;
   }
   const g = beginScreen(m);
   const w = m.screen.w, h = m.screen.h;
   g.fillStyle = 'rgba(90,55,10,.20)'; g.fillRect(0, 0, w, 12);
   const done = run.done && run.str && run.last && !run.last.error;
-  text(g, done ? 'FINAL' : 'GROWTH', 4, 3, p.main, 1);
-  text(g, run.str ? run.str.length + ' SYM' : 'ITER ' + program.iter, w - 4, 3, p.dim, 1, 'right');
+  text(g, 'RESULT', 4, 3, p.main, 1);
+  text(g, done ? 'DONE' : (run.str ? run.str.length + ' SYM' : 'ITER ' + program.iter), w - 4, 3, p.dim, 1, 'right');
 
   if (run.active) {
     const pos = run.p * run.total;
@@ -1326,12 +1326,13 @@ const LESSONS = [
     title: 'A LINE',
     preset: PRESETS.line,
     focus: 'p1',
-    body: 'AN L-SYSTEM REWRITES A STRING OF SYMBOLS. THE STRING IS THE RESULT.\n' +
-          'THE DRAWING IS HOW THE PEN READS THAT STRING.\n' +
-          'IT STARTS FROM THE AXIOM (THE STARTING STRING) AND APPLIES RULES.\n' +
-          '~P1 GRAMMAR~ SHOWS AXIOM ~F~ AND NO RULES YET, SO THE RESULT IS STILL ~F~.\n' +
-          '~F~ TELLS THE PEN: STEP FORWARD AND DRAW ONE STRAIGHT LINE.',
-    task: 'PRESS EXECUTE',
+    body: 'AN L-SYSTEM IS A GRAMMAR: A STARTING STRING PLUS RULES THAT REWRITE IT.\n' +
+          'A PEN READS A STRING AND DRAWS IT.\n' +
+          'THE ~GRAMMAR~ SCREEN HOLDS THAT STARTING STRING (THE AXIOM) AND THE RULES.\n' +
+          'THIS LESSON STARTS WITH AXIOM ~F~ AND NO RULES, SO THE STRING IS ~F~.\n' +
+          'THE ~RESULT~ SCREEN SHOWS THAT STRING.\n' +
+          'THE PEN READS ~F~ AS: STEP FORWARD AND DRAW ONE STRAIGHT LINE.',
+    task: 'PRESS EXECUTE AND WATCH THE RESULT',
     check: () => true
   },
   {
@@ -1643,8 +1644,12 @@ function drawHUD(t) {
     }
     ctx.fillStyle = active ? p.main : '#3c5c4c';
     ctx.fillRect(ix + 7, iy + 12, 6, 1);
-    text(ctx, p.name, bx + 32, y + 8, active ? p.main : '#3c5c4c', 1);
-    text(ctx, p.role, bx + 32, y + 18, active ? p.dim : '#2a4036', 1);
+    if (p.name) {
+      text(ctx, p.name, bx + 32, y + 8, active ? p.main : '#3c5c4c', 1);
+      text(ctx, p.role, bx + 32, y + 18, active ? p.dim : '#2a4036', 1);
+    } else {
+      text(ctx, p.role, bx + 32, y + 11, active ? p.main : '#3c5c4c', 1);
+    }
   });
   // hint on the right of the bar
   const hint = currentHint();

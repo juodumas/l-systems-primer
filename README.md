@@ -25,21 +25,24 @@ summary instead of pretending to be legible.
 
 Three monitors, three jobs:
 
-* **P1 / GRAMMAR** - axiom, rule list, the five interpreter parameters
+* **GRAMMAR** - axiom, rule list, the five interpreter parameters
   (ANGLE, ITER, STEP, GLOW, TAPER) and the room's only EXECUTE. Click the axiom
   or a rule to edit it, or `?=` to add a new rule; use `-`/`+` to step
   parameters, `Tab` to move on, `Enter` to execute. LIVE redraws the current
   program on every edit (up to 20k symbols), without animating and without
   counting as a run.
-* **P3 / GROWTH** - the live symbol stream, the run bar, and afterwards the
+* **RESULT** - the live symbol stream, the run bar, and afterwards the
   final string. A finished string stays on the glass, scrollable with the
   wheel, until the program changes. Every run sprouts from the top of this
   monitor.
-* **P4 / TRACE** - the derivation S0, S1, S2... plus the symbol legend.
+* **TRACE** - the derivation S0, S1, S2... plus the symbol legend.
 
-Before the first lesson, P3 and P4 show arrows pointing at P1, whose GRAMMAR
+Screens are named by job, not by model number. The green, amber and white
+phosphor tints are period detail; there is no P2.
+
+Before the first lesson, RESULT and TRACE show arrows pointing at GRAMMAR, whose
 screen holds the axiom and one big EXECUTE. The first run is the surprise and
-the only performance with a camera: it lands on P3 and shows the string being
+the only performance with a camera: it lands on RESULT and shows the string being
 written, then pans up and follows the growing tip, then pulls back to frame the
 plant. After that the inventory row appears, and every later run grows in place
 without touching the view.
@@ -62,7 +65,7 @@ the textbook examples:
 | other A-Z | variable: rewritten, not drawn |
 
 The editor is caps-only: every symbol is a capital letter or a punctuation
-mark, exactly the legend printed on P4. An empty rule erases its symbol
+mark, exactly the legend printed on TRACE. An empty rule erases its symbol
 (standard D0L erasure). TAPER is not grammar: it is an interpreter rule that
 shortens the step at every bracket level, so `1` is pure geometry and `.8`
 looks like a plant.
@@ -75,7 +78,7 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 
 Cards are lectures, not rewards. They stay open until you press CLOSE (you can still wheel-zoom and drag outside the card to inspect the monitors), and
 lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus CLOSE. Clicks outside an open
-card reach the room, so the P1 EXECUTE can be pressed while the lecture is still up. Passing an exercise only marks
+card reach the room, so the GRAMMAR EXECUTE can be pressed while the lecture is still up. Passing an exercise only marks
 the lesson DONE; it never advances by itself and never opens a card. Press `L`
 or click the lesson name in the top bar to read the lecture again (or reopen
 the Free Play card in free play).
@@ -114,7 +117,7 @@ The program, current lesson, exercise marks and monitor positions are saved in
 | `1`–`6` | free play presets: tree, koch, sierpinski, hilbert, dragon, bush |
 | `M` | mute |
 | `Esc` | leave the editor field, or return to the room overview |
-| wheel | zoom at the pointer; over a final P3 string, scroll it |
+| wheel | zoom at the pointer; over a final RESULT string, scroll it |
 
 ## Extending
 
@@ -133,6 +136,6 @@ Debug hook: `window.__P` exposes camera, run state, program, monitors and
 ## Known limits
 
 * The grammar alphabet is the fixed turtle above; per-symbol actions were
-  deliberately left out. The renderer vocabulary is the one documented on P4.
+  deliberately left out. The renderer vocabulary is the one documented on TRACE.
 * Rule strings are capped at 40 characters, expansions at 160k symbols.
 * Free play presets (`1`–`6`) are keyboard-driven; press `L` or click `FREE PLAY` in the top bar to reopen the list.
