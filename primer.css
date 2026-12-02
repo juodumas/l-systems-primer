@@ -27,12 +27,11 @@ body {
   overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
 }
 
-/* The bitmap supplies the letter shapes; CSS supplies their ink. */
+/* The controls use the room's 5x7 face. Keep their native keyboard behaviour. */
 .pixel-label { font-size: 0; color: #c8e6d5; }
-.pixel-label .ink {
-  display: inline-block; vertical-align: middle; height: var(--ink-height, 14px);
-  background-color: currentColor; mask: var(--letters) center / 100% 100% no-repeat;
-  image-rendering: pixelated;
+.pixel-label svg {
+  vertical-align: middle; width: auto; height: var(--ink-height, 14px);
+  fill: currentColor; shape-rendering: crispEdges;
 }
 button.pixel-label {
   appearance: none; border: 2px solid #446450; border-radius: 0;
@@ -71,6 +70,6 @@ button.pixel-label:focus-visible, #grammar-text:focus-visible { outline: 2px sol
 #grammar-dialog button { margin-top: .8rem; padding: .55rem .7rem; }
 @media (forced-colors: active) {
   .pixel-label { font: bold .75rem monospace; }
-  .pixel-label .ink { display: none; }
+  .pixel-label svg { display: none; }
   #grammar-tools button { width: auto; height: auto; }
 }

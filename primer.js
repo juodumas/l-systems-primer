@@ -2209,15 +2209,23 @@ const grammarText = document.getElementById('grammar-text');
 const grammarError = document.getElementById('grammar-error');
 
 function pixelLabel(el, label = el.textContent) {
-  const ink = document.createElement('canvas');
-  ink.width = textWidth(label); ink.height = 7;
-  text(ink.getContext('2d'), label, 0, 0, '#fff');
-  const pixels = document.createElement('span');
-  pixels.className = 'ink';
-  pixels.setAttribute('aria-hidden', 'true');
-  pixels.style.aspectRatio = ink.width + ' / 7';
-  pixels.style.setProperty('--letters', 'url(' + ink.toDataURL() + ')');
-  el.replaceChildren(label, pixels); // keep the native accessible name
+  // Same 5x7 strokes as the canvas. In a button the ink follows CSS color,
+  // including hover and focus, without asking the room to repaint.
+  const ns = 'http://www.w3.org/2000/svg';
+  const ink = document.createElementNS(ns, 'svg');
+  const path = document.createElementNS(ns, 'path');
+  ink.setAttribute('viewBox', '0 0 ' + textWidth(label) + ' 7');
+  ink.setAttribute('aria-hidden', 'true');
+  let d = '';
+  for (let i = 0; i < label.length; i++) {
+    const runs = FONT_RUNS[label[i]] || FONT_RUNS['?'];
+    for (let k = 0; k < runs.length; k += 3) {
+      d += `M${6*i+runs[k+1]} ${runs[k]}h${runs[k+2]-runs[k+1]}v1H${6*i+runs[k+1]}z`;
+    }
+  }
+  path.setAttribute('d', d);
+  ink.append(path);
+  el.replaceChildren(label, ink); // keep the native accessible name
 }
 document.querySelectorAll('.pixel-label').forEach(el => pixelLabel(el));
 
