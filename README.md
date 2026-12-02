@@ -27,10 +27,11 @@ Each monitor has one job:
 
 * **GRAMMAR** - axiom, rule list, the five interpreter parameters
   (ANGLE, ITER, STEP, GLOW, TAPER) and the room's only EXECUTE. Click the axiom
-  or a rule to edit it, or `?=` to add a new rule; use `-`/`+` to step
-  parameters, `Tab` to move on, `Enter` to execute. LIVE redraws the current
-  program on every edit (up to 20k symbols), without animating and without
-  counting as a run.
+  or a rule to edit it, or `?=` to add a new rule; click a rule's letter to
+  rename it, use `-`/`+` to step parameters, `Tab` to move on, `Enter` to
+  execute. LIVE redraws the current program after each edit without animating
+  and without counting as a run; it commits only a complete preview, so a slow
+  or cancelled preview leaves the previous drawing in place.
 * **RESULT** - the live symbol stream, the run bar, and afterwards the
   final string. A finished string stays on the glass, scrollable with the
   wheel, until the program changes. Every run sprouts from the top of this
@@ -122,8 +123,8 @@ The program, current lesson and exercise marks are saved in
 * **A new parameter**: add an entry to `EDIT_LAYOUT.params` (label, value
   centre, width, step, min, max, format) and a field to `program`; `hitP1`
   derives the hit boxes from the layout.
-* **A different turtle**: `LSYS.turtle()` is pure - string in, segments out.
-  If you change the vocabulary, change the reference card text.
+* **A different turtle**: `LSYS.cursorAdvance()` is pure - string in, pen
+  movements out. If you change the vocabulary, change the reference card text.
 * **A new screen**: each app has a `drawP*` function and a `hitP*`; monitor
   positions live in `MONITORS`.
 
@@ -134,5 +135,7 @@ Debug hook: `window.__P` exposes camera, run state, program, monitors and
 
 * The grammar alphabet is the fixed turtle above; per-symbol actions are not
   supported. The renderer vocabulary is the one in the reference card.
-* Rule strings are capped at 40 characters, expansions at 160k symbols.
+* Every generation is capped at 1,000,000 symbols. ITER runs to 20; the rule
+  list holds the 26 letters. LIVE and EXECUTE share the same cap, and the
+  preview is built in slices so typing stays responsive at any size.
 * Free play presets (`1`–`6`) are keyboard-driven; press `L` or click `FREE PLAY` in the top bar to reopen the list.

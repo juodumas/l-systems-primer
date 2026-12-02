@@ -221,8 +221,16 @@ function fitCanvas() {
   const r = canvasEl.getBoundingClientRect();
   canvasRect = r;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = Math.max(320, Math.round(r.width * dpr));
-  const h = Math.max(180, Math.round(r.height * dpr));
+  let w = Math.max(320, Math.round(r.width * dpr));
+  let h = Math.max(180, Math.round(r.height * dpr));
+  // The backing store costs four bytes a pixel and the page keeps several.
+  // On a 4K window at DPR 2 that is hundreds of megabytes before a line.
+  const MAX_PIXELS = 8e6;
+  if (w * h > MAX_PIXELS) {
+    const k = Math.sqrt(MAX_PIXELS / (w * h));
+    w = Math.max(320, Math.round(w * k));
+    h = Math.max(180, Math.round(h * k));
+  }
   if (canvasEl.width !== w || canvasEl.height !== h) {
     canvasEl.width = w; canvasEl.height = h;
     ctx.imageSmoothingEnabled = false;
@@ -657,7 +665,7 @@ const run = {
   str: '', total: 0, t0: 0, dur: 1, p: 0,
   placed: null, cur: null, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
   executions: 0, doneAt: 0, glowDirty: false,
-  origin: { x: 0, y: 0 }, scroll: 0, wrap: null,
+  origin: { x: 0, y: 0 }, scroll: 0,
   last: null
 };
 
@@ -796,7 +804,7 @@ function commitPreview() {
   run.total = work.str.length;
   run.placed = work.fit;
   run.origin = p3Origin();
-  run.scroll = 0; run.wrap = null;
+  run.scroll = 0;
   run.last = { symbols: work.str.length, segments: work.fit.drew, length: 0 };
   run.done = true;
   run.active = false;
@@ -824,7 +832,6 @@ function invalidate() {
   run.placed = null;
   run.cur = null;
   run.scroll = 0;
-  run.wrap = null;
   clearPlant();
   camera.box = null;
   requestWork(.1);
@@ -891,7 +898,7 @@ function execute() {
   clearPlant();
   run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
   run.drawnIdx = -1; run.p = 0;
-  run.str = ''; run.total = 0; run.placed = null; run.scroll = 0; run.wrap = null;
+  run.str = ''; run.total = 0; run.placed = null; run.scroll = 0;
   run.origin = p3Origin();
   run.tip = { x: run.origin.x, y: run.origin.y };
   run.top = run.origin.y;
@@ -1658,25 +1665,26 @@ function drawStepBox(g, x, y, label, p, hot) {
 // ---- P3: the growth screen -------------------------------------------------
 const P3_COLS = 30, P3_ROWS = 10;
 
-function wrappedRun() {
-  if (run.wrap && run.wrap.str === run.str) return run.wrap.lines;
-  const lines = [];
-  for (let i = 0; i < run.str.length; i += P3_COLS) lines.push(run.str.slice(i, i + P3_COLS));
-  run.wrap = { str: run.str, lines };
-  return lines;
+// Only the visible rows are ever sliced: a million-symbol result is 33,000
+// lines, and materialising all of them on every edit is pure waste.
+function p3LineCount() {
+  return Math.ceil(run.str.length / P3_COLS);
+}
+function p3Line(idx) {
+  return run.str.slice(idx * P3_COLS, idx * P3_COLS + P3_COLS);
 }
 function p3MaxScroll() {
-  return Math.max(0, wrappedRun().length - P3_ROWS);
+  return Math.max(0, p3LineCount() - P3_ROWS);
 }
 function drawP3String(g, p, w, h, cursor) {
-  const lines = wrappedRun();
-  const max = Math.max(0, lines.length - P3_ROWS);
+  const count = p3LineCount();
+  const max = Math.max(0, count - P3_ROWS);
   run.scroll = clamp(run.scroll, 0, max);
   for (let r = 0; r < P3_ROWS; r++) {
     const y = 17 + r * 9;
     const idx = run.scroll + r;
-    if (idx >= lines.length) break;
-    text(g, lines[idx], 4, y, p.main, 1);
+    if (idx >= count) break;
+    text(g, p3Line(idx), 4, y, p.main, 1);
     if (cursor !== null) {
       const pos = Math.floor(cursor);
       const line = Math.floor(pos / P3_COLS), col = pos % P3_COLS;
@@ -1693,7 +1701,7 @@ function drawP3String(g, p, w, h, cursor) {
     const trackY = 17, trackH = 88, trackX = w - 5;
     g.fillStyle = p.dim;
     g.fillRect(trackX, trackY, 1, trackH);
-    const span = P3_ROWS / lines.length;
+    const span = P3_ROWS / count;
     const thumbH = Math.max(6, Math.round(trackH * span));
     const thumbY = trackY + Math.round((trackH - thumbH) * (run.scroll / max));
     g.fillStyle = p.main;
@@ -1720,7 +1728,7 @@ function drawP3(t) {
   if (run.active) {
     const pos = run.p * run.total;
     const line = Math.floor(pos / P3_COLS);
-    const max = Math.max(0, wrappedRun().length - P3_ROWS);
+    const max = Math.max(0, p3LineCount() - P3_ROWS);
     run.scroll = clamp(line - 4, 0, max);
     drawP3String(g, p, w, h, pos);
     const barW = w - 24;
@@ -2091,7 +2099,7 @@ function startLesson(i, opts) {
   const l = LESSONS[i];
   loadProgram(l.preset);
   run.done = false; run.active = false; run.str = ''; run.last = null; run.error = '';
-  run.placed = null; run.scroll = 0; run.wrap = null;
+  run.placed = null; run.scroll = 0;
   clearPlant();
   ui.execBase = run.executions;
   ui.stage = 'play';
@@ -2861,7 +2869,7 @@ function resetRun() {
   cancelWork();
   run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
   run.last = null; run.str = ''; run.total = 0; run.placed = null;
-  run.scroll = 0; run.wrap = null;
+  run.scroll = 0;
   clearPlant();
   camera.box = null;
   camera.overview();
