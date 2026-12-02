@@ -449,20 +449,6 @@ const LSYS = (() => {
     return st.done;
   }
 
-  function buildRuleCounts(rules) {
-    const out = Object.create(null);
-    for (const key in rules) {
-      const c = Object.create(null);
-      const r = rules[key];
-      for (let i = 0; i < r.length; i++) {
-        const ch = r[i];
-        if (Object.prototype.hasOwnProperty.call(rules, ch)) c[ch] = (c[ch] || 0) + 1;
-      }
-      out[key] = c;
-    }
-    return out;
-  }
-
   // Turtle cursor. One pass finds bounds and the F/G count; a second pass with
   // the same cursor draws at fitted coordinates. No segment array is kept.
   function cursorStart(str, angleDeg, taper) {
@@ -521,7 +507,7 @@ const LSYS = (() => {
     return c;
   }
 
-  return { stepStart, stepAdvance, buildRuleCounts, cursorStart, cursorAdvance, bounds, fit, CAP, STACK };
+  return { stepStart, stepAdvance, cursorStart, cursorAdvance, bounds, fit, CAP, STACK };
 })();
 
 /* ---------------------------------------------------------------------------
@@ -697,13 +683,10 @@ function requestWork(delay) {
   work.gen = 0;
   work.error = work.steps[0].length > LSYS.CAP ? 'TOO BIG' : '';
   work.complete = program.iter === 0 && !work.error;
-  work.cursor = null; work.fit = null; work.drawCur = null; work.str = '';
+  work.fit = null;
   work.startAt = now() + (delay === undefined ? .1 : delay);
   work.phase = 'wait';
   work.stats = [null];
-  work.count = null;
-  work.pieceCounts = null;
-  work.pieceState = null;
   derivCache = { rev: work.rev, steps: work.steps, stats: work.stats, complete: work.complete, pending: true };
   if (trace.gen > 0) trace.gen = 0;
   trace.win = null;
@@ -722,12 +705,7 @@ function beginLive() {
     work.cursor = null; work.fit = null; work.drawCur = null;
   } else {
     requestWork(0);
-    work.phase = 'wait';
   }
-}
-// What the current job draws always comes from the latest prepared string.
-function finalWorkString() {
-  return work.steps.length ? work.steps[work.steps.length - 1] : '';
 }
 function finishDerivation() {
   work.step = null;              // drop any half-built generation
@@ -744,20 +722,13 @@ function finishDerivation() {
     work.phase = 'idle';
   }
 }
-function updateWork() {
-  if (work.phase === 'idle') return;
-  if (work.rev !== program.rev) { cancelWork(); return; }
+// Advance the shared derivation, not the drawing. LIVE yields at the deadline;
+// EXECUTE can finish this same job before starting its animation.
+function advanceDerivation(deadline) {
   if (work.phase === 'wait') {
     if (now() < work.startAt) return;
     if (work.error) { finishDerivation(); return; }
-    if (work.complete && work.stats[0] !== null) {
-      derivCache.complete = true;
-      derivCache.pending = false;
-      derivCache.rev = work.rev;
-    }
-    work.phase = work.stats[0] === null ? 'count' : (work.complete ? ((ui.live && !run.livePaused) ? 'preview' : 'idle') : 'derive');
-    if (work.phase === 'idle') return;
-    if (work.phase === 'preview') { work.cursor = null; work.fit = null; work.drawCur = null; }
+    work.phase = 'count';
   }
   if (work.phase === 'count') {
     if (!work.count) work.count = { counts: Object.create(null), i: 0 };
@@ -771,14 +742,8 @@ function updateWork() {
     if (st.i >= str.length) {
       work.stats[0] = countsToEntries(st.counts);
       work.count = null;
-      if (work.complete) {
-        derivCache.complete = true;
-        derivCache.pending = false;
-        derivCache.rev = work.rev;
-      }
-      work.phase = work.complete ? ((ui.live && !run.livePaused) ? 'preview' : 'idle') : 'rules';
-      if (work.phase === 'preview') { work.cursor = null; work.fit = null; work.drawCur = null; }
-      if (work.phase === 'idle') return;
+      if (work.complete) finishDerivation();
+      else work.phase = 'rules';
     }
     return;
   }
@@ -809,29 +774,32 @@ function updateWork() {
     }
     return;
   }
-  const end = performance.now() + WORK_MS;
-  while (performance.now() < end) {
-    if (work.rev !== program.rev) { cancelWork(); return; }
-    if (work.phase === 'derive') {
-      if (!work.step) work.step = LSYS.stepStart(work.steps[work.steps.length - 1], program.rules, LSYS.CAP, work.pieceCounts);
-      LSYS.stepAdvance(work.step, 2048);
-      if (work.step.done) {
-        if (work.step.error) {
-          work.error = work.step.error;
-          work.complete = false;
-          finishDerivation();
-          return;
-        }
-        work.steps.push(work.step.result);
-        work.stats.push(countsToEntries(work.step.counts));
-        work.gen++;
-        work.step = null;
-        if (work.gen >= program.iter) { work.complete = true; finishDerivation(); return; }
+  while (work.phase === 'derive' && performance.now() < deadline) {
+    if (!work.step) work.step = LSYS.stepStart(work.steps[work.steps.length - 1], program.rules, LSYS.CAP, work.pieceCounts);
+    LSYS.stepAdvance(work.step, 2048);
+    if (work.step.done) {
+      if (work.step.error) {
+        work.error = work.step.error;
+        work.complete = false;
+        finishDerivation();
+        return;
       }
-      continue;
+      work.steps.push(work.step.result);
+      work.stats.push(countsToEntries(work.step.counts));
+      work.gen++;
+      work.step = null;
+      if (work.gen >= program.iter) { work.complete = true; finishDerivation(); return; }
     }
+  }
+}
+function updateWork() {
+  if (work.phase === 'idle') return;
+  if (work.rev !== program.rev) { cancelWork(); return; }
+  const end = performance.now() + WORK_MS;
+  if (derivCache.pending) { advanceDerivation(end); return; }
+  while (performance.now() < end) {
     if (work.phase === 'preview') {
-      const str = finalWorkString();
+      const str = work.steps[work.steps.length - 1];
       if (!work.cursor) {
         work.cursor = LSYS.cursorStart(str, program.angle, program.taper);
         work.str = str;
@@ -926,58 +894,17 @@ function invalidate() {
 const trace = { gen: 0, scroll: 0, hover: -1, pin: -1, win: null };
 let derivCache = { rev: -1, steps: [], stats: [], complete: false, pending: true };
 
-function derivations() { return derivCache; }
 function traceRule(ch) {
   return ch !== undefined && Object.prototype.hasOwnProperty.call(program.rules, ch);
-}
-function ruleCounts(step) {
-  const counts = {};
-  for (let i = 0; i < step.length; i++) {
-    const ch = step[i];
-    if (traceRule(ch)) counts[ch] = (counts[ch] || 0) + 1;
-  }
-  return Object.entries(counts).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
 }
 function countsToEntries(counts) {
   return Object.entries(counts).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
 }
-function statsFor(gen) {
-  const d = derivations();
-  if (d.stats[gen]) return d.stats[gen];
-  // Pending work is counted in slices; a rejected derivation has no stats.
-  if (d.pending || !d.complete) return [];
-  d.stats[gen] = ruleCounts(d.steps[gen] || '');
-  return d.stats[gen];
-}
-// EXECUTE needs the whole derivation before it can start; the preview builds
-// the same cache one slice at a time in updateWork().
 function derivationsNow() {
-  if (derivCache.rev === program.rev && derivCache.complete && !derivCache.pending &&
-      derivCache.steps.length === program.iter + 1) {
-    cancelWork();
-    return derivCache;
-  }
-  cancelWork();
-  const steps = [String(program.axiom || '').toUpperCase()];
-  if (steps[0].length > LSYS.CAP) {
-    derivCache = { rev: program.rev, steps, stats: [], complete: false, pending: false };
-    return derivCache;
-  }
-  let complete = program.iter === 0;
-  const stats = [ruleCounts(steps[0])];
-  const pieceCounts = LSYS.buildRuleCounts(program.rules);
-  for (let i = 0; i < program.iter; i++) {
-    const st = LSYS.stepStart(steps[steps.length - 1], program.rules, LSYS.CAP, pieceCounts);
-    while (!LSYS.stepAdvance(st, 65536) && !st.error) {}
-    if (st.error) break;
-    steps.push(st.result);
-    stats.push(countsToEntries(st.counts));
-    if (i === program.iter - 1) complete = true;
-  }
-  derivCache = { rev: program.rev, steps, stats, complete, pending: false };
-  if (trace.gen > steps.length - 1) trace.gen = steps.length - 1;
-  if (trace.gen < 0) trace.gen = 0;
-  trace.win = null;
+  if (derivCache.rev !== program.rev || (derivCache.pending && work.phase === 'idle')) requestWork(0);
+  work.startAt = 0; // A click needn't wait for the typing debounce.
+  while (derivCache.pending) advanceDerivation(Infinity);
+  cancelWork();     // EXECUTE now owns the display, not LIVE.
   return derivCache;
 }
 // Animation pace: STEP is the nominal timing, but drawing advances at most
@@ -996,7 +923,6 @@ function execute() {
   wake();
   initAudio();
   sExecute();
-  cancelWork();
   clearPlant();
   run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
   run.glowDirty = false;
@@ -1871,7 +1797,7 @@ function drawP3(t) {
 const TRACE = { cols: 28, rowsSk: 3, rowsNext: 4, pitch: 6, line: 8, skY: 24, divY: 51, nextY: 62 };
 
 function traceSlice() {
-  const d = derivations();
+  const d = derivCache;
   const maxGen = Math.max(0, d.steps.length - 1);
   const gen = clamp(trace.gen, 0, maxGen);
   trace.gen = gen;
@@ -1928,7 +1854,7 @@ function drawP4(t) {
   // length and the rule symbols this generation contains
   const lenLabel = 'S' + gen + ' (' + cur.length + ')';
   text(g, lenLabel, 4, 14, p.dim, 1);
-  const stats = statsFor(gen);
+  const stats = d.stats[gen] || [];
   let counts = '';
   for (const [ch, n] of stats) {
     const attempt = counts ? counts + ' ' + ch + ':' + n : ch + ':' + n;
