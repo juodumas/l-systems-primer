@@ -48,6 +48,11 @@ the only performance with a camera: it lands on RESULT and shows the string bein
 written, then pans up and follows the growing tip, then pulls back to frame the
 plant. Every later run grows in place without touching the view.
 
+When the camera, drawing and afterglow settle, the canvas stops requesting
+frames, even with an editor field selected. A hidden tab pauses the run and
+resumes where you left it. The controls still make sounds, but there is no
+continuous room hum.
+
 The monitors are fixed in the room. Click a screen to bring it into focus;
 the RESULT screen carries the plant that grows from its top.
 

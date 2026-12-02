@@ -213,6 +213,7 @@ function fitCanvas() {
     ctx.imageSmoothingEnabled = false;
   }
   viewScale = w / W;
+  wake();
 }
 window.addEventListener('resize', fitCanvas);
 
@@ -348,15 +349,18 @@ const TAU = Math.PI * 2;
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const easeInOut = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-const now = () => performance.now() / 1000;
+// The room clock stops in a hidden tab: a run, fly-to or delayed card resumes
+// where the reader left it. Work slice budgets still use real elapsed time.
+let hiddenAt = document.hidden ? performance.now() : null, hiddenMs = 0;
+const now = () => ((hiddenAt ?? performance.now()) - hiddenMs) / 1000;
 function short(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 2) + '..' : s; }
 
 /* ---------------------------------------------------------------------------
    4. AUDIO  (procedural, created on first gesture)
    --------------------------------------------------------------------------- */
-let ac = null, master = null, muted = false, noiseBuf = null;
+let ac = null, master = null, muted = false, noiseBuf = null, voices = 0;
 function initAudio() {
-  if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+  if (ac || document.hidden) return;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   ac = new AC();
@@ -366,21 +370,16 @@ function initAudio() {
   noiseBuf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  // room hum
-  const g = ac.createGain(); g.gain.value = .028;
-  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
-  const o1 = ac.createOscillator(); o1.type = 'sine'; o1.frequency.value = 50;
-  const o2 = ac.createOscillator(); o2.type = 'sine'; o2.frequency.value = 100.3;
-  const og = ac.createGain(); og.gain.value = .5;
-  o1.connect(og); o2.connect(og); og.connect(lp); lp.connect(g); g.connect(master);
-  o1.start(); o2.start();
-  const ns = ac.createBufferSource(); ns.buffer = noiseBuf; ns.loop = true;
-  const nf = ac.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 1800; nf.Q.value = .5;
-  const ng = ac.createGain(); ng.gain.value = .006;
-  ns.connect(nf); nf.connect(ng); ng.connect(master); ns.start();
+  ac.suspend();  // A gesture may unlock audio without playing any sound.
+}
+// Only finite effects open the audio device. The last source puts it to sleep.
+function playSource(source, start, end) {
+  if (voices++ === 0) ac.resume();
+  source.onended = () => { if (--voices === 0) ac.suspend(); };
+  source.start(start); source.stop(end);
 }
 function tone(t0, dur, f0, f1, gain, type = 'sine') {
-  if (!ac) return;
+  if (!ac || muted || document.hidden) return;
   const o = ac.createOscillator(), g = ac.createGain();
   o.type = type;
   o.frequency.setValueAtTime(f0, t0);
@@ -389,10 +388,10 @@ function tone(t0, dur, f0, f1, gain, type = 'sine') {
   g.gain.linearRampToValueAtTime(gain, t0 + Math.min(.02, dur * .2));
   g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
   o.connect(g); g.connect(master);
-  o.start(t0); o.stop(t0 + dur + .02);
+  playSource(o, t0, t0 + dur + .02);
 }
 function noise(t0, dur, f0, f1, gain, type = 'bandpass', q = 1) {
-  if (!ac) return;
+  if (!ac || muted || document.hidden) return;
   const s = ac.createBufferSource(); s.buffer = noiseBuf;
   const f = ac.createBiquadFilter(); f.type = type; f.Q.value = q;
   f.frequency.setValueAtTime(f0, t0);
@@ -402,7 +401,7 @@ function noise(t0, dur, f0, f1, gain, type = 'bandpass', q = 1) {
   g.gain.linearRampToValueAtTime(gain, t0 + .01);
   g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
   s.connect(f); f.connect(g); g.connect(master);
-  s.start(t0); s.stop(t0 + dur + .02);
+  playSource(s, t0, t0 + dur + .02);
 }
 function sClick() { if (!ac) return; const t0 = ac.currentTime; noise(t0, .04, 3200, 1200, .05, 'bandpass', 2); tone(t0, .05, 900, 700, .01, 'square'); }
 function sThunk() { if (!ac) return; const t0 = ac.currentTime; tone(t0, .18, 90, 55, .08); noise(t0, .12, 700, 200, .06, 'lowpass'); }
@@ -597,6 +596,7 @@ function clearLayer(layer) {
   g.restore();
 }
 function clearPlant() {
+  run.glowDirty = false;
   clearLayer(plantBase);
   clearLayer(plantGlow);
 }
@@ -690,6 +690,7 @@ function cancelWork() {
   work.startAt = 0;
 }
 function requestWork(delay) {
+  wake();
   cancelWork();
   work.rev = program.rev;
   work.steps = [String(program.axiom || '').toUpperCase()];
@@ -708,6 +709,7 @@ function requestWork(delay) {
   trace.win = null;
 }
 function beginLive() {
+  wake();
   if (run.active) { cancelWork(); return false; }
   run.livePaused = false;
   if (derivCache.rev === program.rev && derivCache.complete && !derivCache.pending) {
@@ -991,6 +993,7 @@ function runSeconds() {
   return runDuration(d.steps[d.steps.length - 1].length);
 }
 function execute() {
+  wake();
   initAudio();
   sExecute();
   cancelWork();
@@ -1106,10 +1109,12 @@ const camera = {
   box: null, anim: null,
   bounds: { x1: 10, y1: 20, x2: WORLD.w - 10, y2: 960 },
   set(x, y, z, dur) {
+    wake();
     this.tx = x; this.ty = y; this.tz = z;
     this.anim = { x0: this.x, y0: this.y, z0: this.zoom, t0: now(), dur: dur || .62 };
   },
   jump() {
+    wake();
     this.anim = null;
     this.x = this.tx; this.y = this.ty; this.zoom = this.tz;
   },
@@ -1193,12 +1198,14 @@ const camera = {
     };
   },
   panBy(dx, dy) {
+    wake();
     this.anim = null;
     this.tx -= dx / this.zoom;
     this.ty -= dy / this.zoom;
     this.x = this.tx; this.y = this.ty;
   },
   zoomAt(sx, sy, f) {
+    wake();
     const before = this.toWorld(sx, sy);
     const z = clamp(this.tz * f, .42, 2.6);
     this.tz = z;
@@ -1615,9 +1622,11 @@ function ensureRuleVisible() {
   editor.ruleScroll = clamp(editor.ruleScroll, 0, maxRuleScroll());
 }
 function drawLhs(g, k, x, y, focus, p) {
-  const fl = editor.flash && editor.flash.field === (focus ? 'lhs:' + k : '') && now() < editor.flash.until;
+  const fl = focus && editor.flash && editor.flash.field === 'lhs:' + k && lastT < editor.flash.until;
   if (fl) {
-    g.fillStyle = Math.floor(now() * 14) % 2 ? p.bright : p.main;
+    const tick = Math.floor(lastT * 14);
+    nextPaint = Math.min(nextPaint, (tick + 1) / 14, editor.flash.until);
+    g.fillStyle = tick % 2 ? p.bright : p.main;
     g.fillRect(x - 1, y - 1, 7, 9);
     text(g, k, x, y, p.glass, 1);
   } else {
@@ -1748,11 +1757,9 @@ function drawP1(t) {
 }
 
 function drawCaret(g, x, y, p) {
-  // An underline, not a block: a block hides the character under it.
-  if (Math.sin(now() * 6) > -.2) {
-    g.fillStyle = p.bright;
-    g.fillRect(Math.round(x), Math.round(y) + 7, 5, 1);
-  }
+  // A steady underline stays visible without waking the room while you read.
+  g.fillStyle = p.bright;
+  g.fillRect(Math.round(x), Math.round(y) + 7, 5, 1);
 }
 
 function drawStepBox(g, x, y, label, p, hot) {
@@ -2168,6 +2175,7 @@ function currentHint() {
    card, so the reader cannot skip it by reflex.
    -------------------------------------------------------------------------- */
 function showCard(title, body, color, buttons, opts) {
+  wake();
   const list = (buttons && buttons.length) ? buttons : [{ label: 'HIDE', fn: null }];
   ui.card = {
     title, body, color: color || '#3dff88',
@@ -2181,6 +2189,7 @@ function showCardSoon(title, body, color, buttons, delay, opts) {
   ui.pending = { title, body, color, buttons, at: now() + (delay || 1.4), opts };
 }
 function dismissCard() {
+  wake();
   if (!ui.card) return;
   const c = ui.card;
   ui.card = null;
@@ -2822,6 +2831,7 @@ function renameRule(oldKey, newKey) {
   invalidate();
 }
 function cycleField(dir) {
+  wake();
   const keys = ruleList();
   const fields = ['axiom', ...keys.map(k => 'rule:' + k)];
   if (keys.length < RULE_LIMIT) fields.push('new');
@@ -2841,13 +2851,15 @@ function toCanvas(ev) {
   return { x: (ev.clientX - r.left) * W / r.width, y: (ev.clientY - r.top) * H / r.height };
 }
 canvasEl.addEventListener('pointermove', ev => {
+  wake();
   const p = toCanvas(ev);
   ui.mouse.x = p.x; ui.mouse.y = p.y; ui.mouse.visible = true;
   if (!ui.mouse.down) updateHover(camera.toWorld(p.x, p.y));
 });
-canvasEl.addEventListener('pointerleave', () => { ui.mouse.visible = false; });
+canvasEl.addEventListener('pointerleave', () => { ui.mouse.visible = false; wake(); });
 canvasEl.addEventListener('pointerdown', ev => {
   if (ev.button !== 0) return;
+  wake();
   const p = toCanvas(ev);
   ui.mouse.x = p.x; ui.mouse.y = p.y; ui.mouse.visible = true;
   initAudio();
@@ -2874,6 +2886,7 @@ window.addEventListener('pointermove', ev => {
 });
 let lastWheelSound = 0;
 canvasEl.addEventListener('wheel', ev => {
+  wake();
   ev.preventDefault();
   const p = toCanvas(ev);
   if (!ui.card) {
@@ -2902,6 +2915,7 @@ canvasEl.addEventListener('wheel', ev => {
 canvasEl.addEventListener('contextmenu', ev => ev.preventDefault());
 
 window.addEventListener('keydown', ev => {
+  wake();
   if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }
   if (ui.card) {
     if (ev.key === 'Escape') { dismissCard(); return; }
@@ -2998,12 +3012,14 @@ function updatePower(dt) {
   screenPower.p4 = screenPower.p4 > .999 ? 1 : lerp(screenPower.p4, 1, k);
 }
 
+let frameId = null, timerId = null, nextPaint = Infinity;
 let lastT = now();
 let prevCamX = NaN, prevCamY = NaN, prevCamZ = NaN;
 function frameBody() {
   const t = now();
   const dt = Math.min(.05, t - lastT);
   lastT = t;
+  nextPaint = Infinity;
   camera.update(dt);
   updateRun(dt);
   updateWork();
@@ -3083,10 +3099,41 @@ function frameBody() {
   drawCursor();
 }
 
-// A draw error must not stop the clock: the next frame is always scheduled.
-function frame() {
-  try { frameBody(); } finally { requestAnimationFrame(frame); }
+// One outstanding frame or deadline. Dust and the intro arrows decorate a paint;
+// they never request one. Input preempts a deadline and coalesces into a frame.
+function wake() {
+  if (timerId !== null) { clearTimeout(timerId); timerId = null; }
+  if (frameId === null && !document.hidden) frameId = requestAnimationFrame(frame);
 }
+function frame() {
+  frameId = null;
+  if (document.hidden) return;
+  frameBody();
+  if (camera.anim || run.active || run.glowDirty || screenPower.p1 < 1 ||
+      (work.phase !== 'idle' && work.phase !== 'wait')) {
+    wake();
+    return;
+  }
+  if (work.phase === 'wait') nextPaint = Math.min(nextPaint, work.startAt);
+  if (ui.pending) nextPaint = Math.min(nextPaint, ui.pending.at);
+  if (frameId === null && nextPaint < Infinity) {
+    timerId = setTimeout(wake, Math.max(0, Math.ceil((nextPaint - now()) * 1000)));
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt ??= performance.now();
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    if (timerId !== null) clearTimeout(timerId);
+    frameId = timerId = null;
+    if (ac) ac.suspend();
+  } else {
+    if (hiddenAt !== null) hiddenMs += performance.now() - hiddenAt;
+    hiddenAt = null;
+    if (voices) ac.resume();
+    wake();
+  }
+});
 
 window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram, cycleField, work, WORK_MS, beginLive,
   get derivCache() { return derivCache; },
@@ -3105,5 +3152,4 @@ window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower,
 };
 fitCanvas();
 if (!restoreSession()) beginIntro();
-requestAnimationFrame(frame);
 })();
