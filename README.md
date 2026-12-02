@@ -75,30 +75,15 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 
 ## Lessons and cards
 
-Cards are lectures, not rewards. They stay open until you press HIDE (you can still wheel-zoom or pan outside the card to inspect the monitors), and
-lesson cards carry BACK and NEXT (or FREE PLAY on the last one) plus HIDE. Clicks outside an open
-card reach the room, so the GRAMMAR EXECUTE can be pressed while the lecture is still up. Passing an exercise only marks
-the lesson DONE; it never advances by itself and never opens a card. Press `L`
-or click the lesson name in the top bar to read the lecture again (or reopen
-the Free Play card in free play).
+Use BACK and NEXT to move between lessons. HIDE puts the card away without
+leaving the lesson. The room still works around an open card: pan, zoom, edit
+a rule or press EXECUTE. A completed exercise is marked DONE; you decide when
+to move on. Press `L` or click the lesson name to bring the card back.
 
-The six lessons are data. Each object in `LESSONS` has a title, a preset, a
-monitor to focus, body text, a task line, and a check:
-
-```js
-{
-  title: 'REWRITING',
-  preset: { ...PRESETS.koch, iter: 1 },
-  focus: 'p1',
-  body: 'A RULE REPLACES ONE SYMBOL WITH A STRING.\n...',
-  task: 'RAISE ITER TO 3+, THEN EXECUTE',
-  check: p => p.iter >= 3
-}
-```
-
-Body lines start with the concept, and `openLessonCard()` appends `TASK: <task>` so card and bottom bar share one source of truth. `~symbol~` inverts a symbol to the
-lesson colour, so the notation under discussion is unmistakable. The exercise passes when `check` returns true after a successful
-run. To add a lesson, append an object; to add a pattern, add to `PRESETS`.
+The six entries in `LESSONS` each supply a title, preset, body, task and check.
+The task appears on the card and as the hint when the card is hidden. In the
+body, `~F~` highlights the letter F. The check runs after EXECUTE, not after a
+LIVE preview.
 
 ## Session and keys
 

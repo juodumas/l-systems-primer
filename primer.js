@@ -1,27 +1,4 @@
-/* ===========================================================================
-   L-SYSTEM PRIMER
-   ---------------------------------------------------------------------------
-   A retro three-monitor teaching machine. This file is deliberately built as
-   a set of flat sections so it can be extended without archaeology:
-
-     1. CONFIG      dimensions, palette, world geometry
-     2. FONT        a 5x7 bitmap font and text helpers
-     3. UTIL        small maths, wrapping, time
-     4. AUDIO       procedural, no assets
-     5. LSYS        pure functions: expansion + turtle geometry
-     6. PROGRAM     the editable state and the preset library
-     7. PLANT       the world-space phosphor canvases
-     8. ROOM        backdrop, monitors, light, HUD chrome
-     9. APPS        what each monitor's screen shows
-    10. CAMERA      fly-to, follow, clamped pan/zoom
-    11. UI          cards, lesson flow, pointer + keyboard
-    12. LOOP        the frame
-
-   To add a lesson: append to LESSONS. Each needs a preset, a focus monitor,
-   body text, a task line, and a check(program). To add a preset: append to
-   PRESETS. To add a symbol: extend LSYS.cursorAdvance and the reference card in one
-   place each.
-   =========================================================================== */
+// L-System Primer
 (() => {
 'use strict';
 
@@ -684,7 +661,7 @@ function fadeGlow(dt) {
 const run = {
   active: false, done: false, error: '', liveLimit: false,
   str: '', total: 0, t0: 0, dur: 1, p: 0,
-  placed: null, cur: null, shown: 0, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
+  placed: null, drawCur: null, shown: 0, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
   executions: 0, doneAt: 0, glowDirty: false, livePaused: false,
   origin: { x: 0, y: 0 }, scroll: 0,
   last: null
@@ -1022,7 +999,7 @@ function execute() {
   run.glowDirty = false;
   run.drawCur = null;
   run.shown = 0;
-  run.drawnIdx = -1; run.p = 0;
+  run.p = 0;
   run.str = ''; run.total = 0; run.placed = null; run.scroll = 0;
   run.origin = p3Origin();
   run.tip = { x: run.origin.x, y: run.origin.y };
@@ -1051,8 +1028,6 @@ function execute() {
   run.total = str.length;
   run.placed = fit;
   run.drawCur = LSYS.cursorStart(str, program.angle, program.taper);
-  run.drawPos = 0;
-  run.drawnIdx = -1;
   camera.box = fit.box;
   run.dur = runDuration(str.length);
   run.t0 = now();
@@ -1681,7 +1656,7 @@ function drawP1(t) {
     g.fillStyle = 'rgba(20,80,45,.18)'; g.fillRect(0, 0, w, 12);
     text(g, 'GRAMMAR', 4, 3, p.main, 1);
     text(g, 'AXIOM', 4, 19, p.dim, 1);
-    text(g, 'F', 40, 19, p.bright, 1);
+    text(g, program.axiom, 40, 19, p.bright, 1);
     const b = INTRO_EXECUTE;
     const hot = editor.hover === 'execute';
     g.strokeStyle = hot ? p.bright : p.main;
@@ -2107,78 +2082,72 @@ const LESSONS = [
   {
     title: 'A LINE',
     preset: PRESETS.line,
-    focus: 'p1',
-    body: 'AN L-SYSTEM IS A ~GRAMMAR~: AN AXIOM PLUS RULES THAT REWRITE SYMBOLS.\n' +
-          'THIS LESSON HAS AXIOM ~F~ AND NO RULES, SO THE RESULT IS ~F~.\n' +
-          '\n' +
-          'A PEN READS THE RESULT, ONE SYMBOL AT A TIME.\n' +
-          '~F~ MEANS: STEP FORWARD AND DRAW ONE STRAIGHT LINE.',
+    body: `AN L-SYSTEM IS A GRAMMAR FOR REWRITING SYMBOLS.
+ON ~GRAMMAR~, FIND THE AXIOM. THAT'S WHAT WE START WITH: ONE ~F~.
+THERE'S NO RULE TO CHANGE IT, SO ~RESULT~ WILL SHOW ~F~ TOO.
+
+TO THE PEN, ~F~ MEANS DRAW A STRAIGHT LINE ONE STEP LONG.`,
     task: 'PRESS EXECUTE AND WATCH THE RESULT',
     check: () => true
   },
   {
     title: 'TURNS',
     preset: PRESETS.square,
-    focus: 'p1',
-    body: 'A TURN CHANGES THE PEN HEADING WITHOUT DRAWING.\n' +
-          '~+~ TURNS LEFT BY ~ANGLE~; ~-~ TURNS RIGHT.\n' +
-          '\n' +
-          'FOUR TURNS OF 90 SUM TO 360, SO ~F+F+F+F+~ CLOSES A SQUARE.\n' +
-          'AT 60 THE FOUR TURNS SUM TO 240 AND THE PATH STAYS OPEN.',
-    task: 'SET ANGLE TO 60, THEN EXECUTE',
+    body: `FOLLOW ~F+F+F+F+~ WITH YOUR FINGER. EACH ~F~ DRAWS A SIDE.
+~+~ TURNS LEFT WITHOUT DRAWING. A ~-~ WOULD TURN RIGHT.
+
+AT 90 DEGREES, THE FOURTH SIDE BRINGS YOU BACK TO THE START.
+AT 60 DEGREES, WHERE WILL THE FOURTH SIDE END?`,
+    task: 'EXECUTE AT 90. SET ANGLE TO 60 AND EXECUTE AGAIN',
     check: p => p.angle === 60
   },
   {
     title: 'REWRITING',
     preset: { ...PRESETS.koch, iter: 1 },
-    focus: 'p1',
-    body: 'A RULE REPLACES ONE SYMBOL WITH A STRING OF SYMBOLS.\n' +
-          'EACH ITERATION REWRITES EVERY SYMBOL ONCE, ALL AT THE SAME TIME.\n' +
-          '\n' +
-          'RULE ~F=F+F--F+F~ SWAPS EACH STRAIGHT EDGE FOR A SPIKED EDGE.\n' +
-          '~TRACE~ STEPS FROM ~S0~ THROUGH EVERY GENERATION; IT SHOWS EACH REWRITE.',
-    task: 'RAISE ITER TO 3+, THEN EXECUTE',
+    body: `ON ~TRACE~, ~S0~ IS THE STARTING STRING OF SYMBOLS. POINT AT AN ~F~.
+SEE WHAT TAKES ITS PLACE IN ~S1~: ~F+F--F+F~. FOUR STEPS MAKE A BUMP.
+
+IN ONE ITERATION EACH OLD ~F~ GETS THE SAME REPLACEMENT.
+THE NEW LETTERS WAIT THEIR TURN UNTIL THE NEXT ITERATION.`,
+    task: 'RAISE ITER TO 3 AND EXECUTE',
     check: p => p.iter >= 3
   },
   {
     title: 'BRANCHES',
     preset: { ...PRESETS.branch, rules: { F: 'F[+F]F' } },
-    focus: 'p1',
-    body: '~[~ SAVES THE PEN POSITION AND HEADING TO START A SIDE BRANCH.\n' +
-          '~]~ RESTORES THAT SAVED PEN, SO NOTHING INSIDE DISTURBS WHAT FOLLOWS.\n' +
-          '\n' +
-          'RULE ~F=F[+F]F~ BRANCHES ONLY LEFT.\n' +
-          'ADD ~[-F]~ TO RULE ~F~ ON ~GRAMMAR~ TO ADD A RIGHT BRANCH.',
-    task: 'ADD [-F] TO RULE F, THEN EXECUTE',
+    body: `READ ~F[+F]F~ IN THREE PIECES: STEM, LEFT BRANCH, STEM.
+AT ~[~ THE PEN SAVES ITS PLACE AND DIRECTION.
+AT ~]~ IT RETURNS THERE WITHOUT DRAWING ON THE WAY BACK.
+
+THE BRANCH STAYS ON THE PAGE. THE LAST ~F~ CARRIES ON UP THE STEM.`,
+    task: 'ADD [-F] TO THE END OF THE F RULE AND EXECUTE',
     check: p => (p.rules.F || '').includes('[-F]')
   },
   {
     title: 'VARIABLES',
     preset: { ...PRESETS.tree, rules: { X: PRESETS.tree.rules.X } },
-    focus: 'p1',
-    body: 'A VARIABLE IS A SYMBOL THE PEN IGNORES; IT IS ONLY REWRITTEN.\n' +
-          'HERE ~X~ IS A GROWING BUD WHILE ~F~ DRAWS EACH STEM.\n' +
-          '\n' +
-          'THE TREE GROWS BUDS, BUT EVERY STEM STAYS ONE STEP LONG.\n' +
-          'CLICK ~?= NEW~ ON ~GRAMMAR~ TO ADD ~F=FF~ SO STEMS DOUBLE EACH ITERATION.',
-    task: 'ADD F=FF VIA ?= NEW, THEN EXECUTE',
+    body: `LOOK AT THE RULE FOR ~X~. ONE ~X~ GIVES THREE NEW ONES: ~F[+X][-X]FX~.
+THE PEN SKIPS THIS VARIABLE. THINK OF IT AS A BUD FOR THE NEXT PASS.
+
+~F~ DRAWS THE STEM. IT HAS NO RULE YET, SO EACH OLD ~F~ STAYS ONE STEP.
+WHAT IF EACH OF THOSE STEPS BECAME TWO?`,
+    task: 'CLICK ?= NEW, ADD F=FF AND EXECUTE',
     check: p => p.rules.F === 'FF'
   },
   {
     title: 'SCULPTING',
     preset: { ...PRESETS.fern, taper: 1 },
-    focus: 'p1',
-    body: '~TAPER~ SHORTENS THE PEN STEP AT EACH BRACKET LEVEL.\n' +
-          'IT CHANGES HOW THE STRING IS DRAWN, NOT THE STRING ITSELF.\n' +
-          '\n' +
-          'AT 1.00 BRANCHES STAY EQUAL; AT 0.80 EACH LEVEL SHRINKS BY A FIFTH.\n' +
-          '~LIVE~ ON ~GRAMMAR~ PREVIEWS EDITS; ~EXECUTE~ COMPLETES THE RUN.',
-    task: 'TURN ON LIVE, SET TAPER <= 0.85, EXECUTE',
+    body: `RUN THE FERN ONCE. AT ~TAPER~ 1.00 EVEN ITS FINEST TWIGS
+ARE DRAWN WITH THE SAME STEP AS THE STEM.
+
+AT 0.80 EACH ~[~ CUTS THE STEP TO FOUR FIFTHS OF ITS LENGTH.
+~]~ RESTORES THE OLD LENGTH. NOT A LETTER ON ~RESULT~ HAS CHANGED.`,
+    task: 'TURN ON LIVE, SET TAPER TO 0.85 OR LESS AND EXECUTE',
     check: p => p.taper <= .85
   }
 ];
 
-const FREE_HINT = '1-6 PRESETS  ENTER EXECUTE  ? HELP  R REDRAW';
+const FREE_HINT = '1-6 PRESETS  ENTER EXECUTE  ? HELP  R CLEAR';
 
 function currentLesson() { return LESSONS[ui.lesson] || null; }
 function currentHint() {
@@ -2187,15 +2156,15 @@ function currentHint() {
   const l = currentLesson();
   if (!l) return '';
   if (!run.active && ui.passed[ui.lesson]) {
-    return 'EXERCISE DONE' + (run.done && run.str && p3MaxScroll() > 0 ? '  SCROLL' : '') + esc + '  L LECTURE';
+    return 'EXERCISE DONE' + (run.done && run.str && p3MaxScroll() > 0 ? '  SCROLL' : '') + esc + '  L LESSON';
   }
-  if (run.done && run.str && p3MaxScroll() > 0) return 'SCROLL STRING' + esc + '  L LECTURE';
-  return l.task.replace(/~/g, '') + esc + '  L LECTURE';
+  if (run.done && run.str && p3MaxScroll() > 0) return 'SCROLL STRING' + esc + '  L LESSON';
+  return l.task.replace(/~/g, '') + esc + '  L LESSON';
 }
 
 /* ---- cards ---------------------------------------------------------------
    A card is a lecture, not a reward: it stays until the reader closes it,
-   and every lesson card carries BACK / NEXT / CLOSE. Enter never dismisses a
+   and every lesson card carries BACK / NEXT / HIDE. Enter never dismisses a
    card, so the reader cannot skip it by reflex.
    -------------------------------------------------------------------------- */
 function showCard(title, body, color, buttons, opts) {
@@ -2249,29 +2218,28 @@ function openLessonCard(i) {
   buttons.push({ label: 'HIDE', fn: null });
   // The card stays short enough to leave P1's EXECUTE visible above it: one
   // task line, no blank line, no DONE. The top bar already reports DONE.
-  showCard(l.title, l.body + '\n\n~TASK:~ ' + l.task, MONITORS[l.focus].phos.main, buttons);
+  showCard(l.title, l.body + '\n\n~TASK:~ ' + l.task, MONITORS.p1.phos.main, buttons);
 }
 function openReferenceCard() {
   showCard('REFERENCE',
-    'GRAMMAR: AN AXIOM AND RULES. EACH ITERATION REWRITES EVERY SYMBOL AT ONCE.\n' +
-    'TURTLE: F AND G DRAW, + AND - TURN BY ANGLE, [ ] SAVE AND RESTORE THE PEN.\n' +
-    'ANY OTHER CAPITAL LETTER IS A VARIABLE. AN EMPTY RULE ERASES ITS SYMBOL.\n' +
-    'TAPER SHORTENS THE STEP AT EACH BRACKET LEVEL.\n' +
-    'STEP IS MILLISECONDS PER SYMBOL. GLOW IS AFTERGLOW DECAY TIME.\n' +
-    'TRACE: < > STEP THROUGH GENERATIONS. BRIGHT SYMBOLS HAVE RULES.\n' +
-    'HOVER OR CLICK ONE TO SEE ITS RULE AND ITS OUTPUT BELOW.\n' +
-    'ESC RETURNS TO THE ROOM.\n' +
-    'A FINISHED DRAWING IS SCALED TO FIT THE ROOM; NOTHING ELSE IS ADDED.',
+    `GRAMMAR: START WITH THE AXIOM. ON EACH PASS, REPLACE EVERY SYMBOL
+THAT HAS A RULE. NO RULE? KEEP THE SYMBOL. AN EMPTY RULE ERASES IT.
+PEN: F AND G DRAW A STEP. + TURNS LEFT, - RIGHT, BY ANGLE DEGREES.
+[ SAVES PLACE, DIRECTION AND STEP LENGTH. ] RESTORES ALL THREE.
+OTHER LETTERS DON'T MOVE THE PEN. TAPER SCALES THE STEP AT EACH [.
+STEP SETS MILLISECONDS PER SYMBOL. GLOW SETS HOW LONG THE TRAIL LASTS.
+TRACE: < AND > CHANGE GENERATION. BRIGHT SYMBOLS HAVE RULES.
+POINT AT ONE TO SEE WHAT REPLACES IT. CLICK TO KEEP IT MARKED.`,
     '#dfe9ff', [{ label: 'HIDE', fn: null }]);
 }
 function openFreeCard() {
   showCard('FREE PLAY',
-    'PRESETS:  1 TREE  2 KOCH  3 SIERPINSKI  4 HILBERT  5 DRAGON  6 BUSH\n' +
-    'RECIPES TO BUILD ON ~GRAMMAR~:\n' +
-    '~F=F+F--F+F~     EDGE FRACTAL (BALANCED TURNS REPLACE EACH SIDE)\n' +
-    '~F=F[+F]F[-F]F~  BUSH (PAIRED BRACKETS GROW SYMMETRIC SHOOTS)\n' +
-    '~X=F[+X][-X]FX~  TREE (BUD VARIABLE + ~F=FF~ STRETCHES OLD STEMS)\n' +
-    'CLICK A SCREEN TO ZOOM IN. ESC RETURNS TO THE ROOM. ? REFERENCE.',
+    `1 TREE   2 KOCH   3 SIERPINSKI   4 HILBERT   5 DRAGON   6 BUSH
+
+TRY THESE RULES WITH ITER AT 3:
+AN EDGE: START WITH ~F~ AT 60 DEGREES. GIVE IT THE RULE ~F=F+F--F+F~.
+A BUSH: KEEP ~F~ BUT TRY 25 DEGREES AND THE RULE ~F=F[+F]F[-F]F~.
+A TREE: START WITH ~X~ AND USE TWO RULES, ~X=F[+X][-X]FX~ AND ~F=FF~.`,
     '#dfe9ff', [{ label: 'HIDE', fn: null }]);
 }
 function startFree() {
@@ -2334,9 +2302,11 @@ function onRunComplete() {
   if (ui.stage === 'intro') {
     ui.stage = 'introDone';
     showCardSoon('THE MACHINE',
-      'THAT WAS AN L-SYSTEM: A STRING REWRITTEN BY RULES, THEN WALKED LIKE A PEN.\n' +
-      'SIX GENERATIONS TURNED A SINGLE LETTER INTO A TREE.\n' +
-      'NOW LET US TAKE IT APART.',
+      `THAT TREE BEGAN WITH ONE LETTER, ~X~. SIX PASSES THROUGH THE RULES
+GAVE THE ROWS OF LETTERS AND SIGNS ON THE MIDDLE SCREEN.
+THE PEN READ THOSE SIGNS AND DREW THE TREE.
+
+LET'S TRY IT WITH ONE LETTER AND NO RULES.`,
       '#ffb648', [{ label: 'CONTINUE', fn: () => startLesson(0) }], 1.6, { onClose: () => startLesson(0) });
     return;
   }
@@ -2395,9 +2365,6 @@ function drawEmergence(g = ctx, clipP3 = false) {
 }
 
 /* ---- card ---------------------------------------------------------------- */
-function cardLines(c) {
-  return String(c.body).split('\n');
-}
 function drawRichLine(g, line, x, y, base, hot) {
   let px = x, on = false, start = 0;
   const dark = '#04160c';
@@ -2421,7 +2388,7 @@ function drawRichLine(g, line, x, y, base, hot) {
 
 function cardMetrics(c) {
   if (c._met) return c._met;
-  const lines = cardLines(c);
+  const lines = c.body.split('\n');
   let bw = textWidth(c.title || '');
   for (const ln of lines) bw = Math.max(bw, textWidth(String(ln).replace(/~/g, '')));
   const w = clamp(bw + 28, 260, 470);
@@ -2581,9 +2548,6 @@ function hitP1(local) {
   if (inRect(EDIT_LAYOUT.live, local)) return 'live';
   return null;
 }
-function hitP3(local) {
-  return null;   // P3 is a display; the run button lives on P1
-}
 /* ---- pointer ------------------------------------------------------------- */
 function updateHover(world) {
   ui.hover = null;
@@ -2615,7 +2579,6 @@ function updateHover(world) {
   if (!ui.appsLive && id !== 'p1') return;   // before the first run only P1 has a control
   const local = screenLocal(MONITORS[id], world);
   if (id === 'p1') editor.hover = hitP1(local);
-  else if (id === 'p3') editor.hover = hitP3(local) === 'execute' ? 'grow' : null;
   else if (id === 'p4') {
     const hit = hitP4(local);
     trace.hover = (hit && hit.startsWith('sym:')) ? +hit.slice(4) : -1;
@@ -2662,13 +2625,12 @@ function handlePointerDown(world, screenPt) {
     const local = screenLocal(MONITORS[id], world);
     // A legible control under the pointer acts immediately without re-framing;
     // bare glass (or an LOD screen) brings the monitor into focus.
-    const control = id === 'p1' ? hitP1(local) : id === 'p3' ? hitP3(local) : id === 'p4' ? hitP4(local) : null;
+    const control = id === 'p1' ? hitP1(local) : id === 'p4' ? hitP4(local) : null;
     if (control) {
       if (id !== 'p1') editor.field = null;
       ui.focus = id;
       if (id === 'p1') handleP1(local);
       else if (id === 'p4') handleP4(local);
-      else if (control === 'execute') execute();
       return;
     }
     if (id !== 'p1') editor.field = null;
