@@ -36,8 +36,8 @@ Each monitor has one job:
   final string. A finished string stays on the glass, scrollable with the
   wheel, until the program changes. Every run sprouts from the top of this
   monitor.
-* **TRACE** - a generation inspector: generation k above, generation k+1
-  below. Symbols that carry a rule are bright, literals dim. Hover or click a
+* **TRACE** - a generation inspector. At ITER 0 there is only the axiom.
+  Raise ITER to 1 to see the axiom above and the result of pass 1 below. Symbols that carry a rule are bright, literals dim. Hover or click a
   symbol to invert it and the exact span it becomes, with its rule in the
   footer. `<` / `>` or the arrow keys step through every generation; the wheel
   scrolls long strings. The final generation says so and points at EXECUTE.

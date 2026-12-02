@@ -1837,15 +1837,16 @@ function traceMaxScroll() {
 function drawP4(t) {
   const m = MONITORS.p4, p = m.phos;
   if (!ui.appsLive && !run.active && !run.done) { drawArrowScreen(m, 'left', t); return; }
-  if (lodActive()) { drawLodScreen(m, 'S' + Math.min(trace.gen, program.iter) + '/' + program.iter); return; }
   const { d, gen, cur, maxGen } = traceSlice();
+  const generation = gen ? 'PASS ' + gen : 'AXIOM';
+  if (lodActive()) { drawLodScreen(m, generation); return; }
   const g = beginScreen(m);
   const w = m.screen.w;
 
   // header: TRACE and a generation stepper
   g.fillStyle = 'rgba(50,60,80,.25)'; g.fillRect(0, 0, w, 12);
   text(g, 'TRACE', 4, 3, p.main, 1);
-  const label = 'S' + gen + '/' + program.iter;
+  const label = gen + '/' + program.iter;
   const lw = textWidth(label);
   ui.p4Prev = { x: w - 22 - lw - 20, y: 0, w: 16, h: 12 };
   ui.p4Next = { x: w - 20, y: 0, w: 16, h: 12 };
@@ -1854,7 +1855,7 @@ function drawP4(t) {
   text(g, '>', ui.p4Next.x + 5, 3, gen < maxGen ? p.main : p.dim, 1);
 
   // length and the rule symbols this generation contains
-  const lenLabel = 'S' + gen + ' (' + cur.length + ')';
+  const lenLabel = generation + ' (' + cur.length + ')';
   text(g, lenLabel, 4, 14, p.dim, 1);
   const stats = d.stats[gen] || [];
   let counts = '';
@@ -1897,7 +1898,7 @@ function drawP4(t) {
   // divider: what generation k becomes
   g.fillStyle = p.dim; g.fillRect(4, TRACE.divY - 2, w - 8, 1);
   if (gen < maxGen) {
-    text(g, '-> S' + (gen + 1) + ' (' + d.steps[gen + 1].length + ')', 4, TRACE.divY, p.dim, 1);
+    text(g, '-> PASS ' + (gen + 1) + ' (' + d.steps[gen + 1].length + ')', 4, TRACE.divY, p.dim, 1);
   }
 
   // generation k+1, aligned to the visible slice of k
@@ -2028,33 +2029,33 @@ TO THE PEN, ~F~ MEANS DRAW A STRAIGHT LINE ONE STEP LONG.`,
   {
     title: 'TURNS',
     preset: PRESETS.square,
-    body: `FOLLOW ~F+F+F+F+~ WITH YOUR FINGER. EACH ~F~ DRAWS A SIDE.
-~+~ TURNS LEFT WITHOUT DRAWING. A ~-~ WOULD TURN RIGHT.
+    body: `FOLLOW THE AXIOM ~F+F+F+F+~. ~ANGLE~ IS SET TO 90 DEGREES.
+~F~ DRAWS A SIDE. ~+~ TURNS LEFT BY THAT ANGLE, WITHOUT DRAWING.
+A ~-~ WOULD TURN RIGHT INSTEAD.
 
-AT 90 DEGREES, THE FOURTH SIDE BRINGS YOU BACK TO THE START.
-AT 60 DEGREES, WHERE WILL THE FOURTH SIDE END?`,
+THE FOURTH SIDE MEETS THE FIRST. WHERE WILL IT END AT 60 DEGREES?`,
     task: 'EXECUTE AT 90. SET ANGLE TO 60 AND EXECUTE AGAIN',
     check: p => p.angle === 60
   },
   {
     title: 'REWRITING',
-    preset: { ...PRESETS.koch, iter: 1 },
-    body: `ON ~TRACE~, ~S0~ IS THE STARTING STRING OF SYMBOLS. POINT AT AN ~F~.
-SEE WHAT TAKES ITS PLACE IN ~S1~: ~F+F--F+F~. FOUR STEPS MAKE A BUMP.
+    preset: { ...PRESETS.koch, iter: 0 },
+    body: `AT ~ITER~ 0, PRESS EXECUTE. THE PEN READS ~F--F--F~ AND DRAWS A TRIANGLE.
+SET ITER TO 1. POINT AT AN ~F~ IN THE AXIOM ON ~TRACE~.
+BELOW IT, ~F+F--F+F~ TAKES ITS PLACE. FOUR STEPS PUT A BUMP IN ONE SIDE.
 
-IN ONE ITERATION EACH OLD ~F~ GETS THE SAME REPLACEMENT.
-THE NEW LETTERS WAIT THEIR TURN UNTIL THE NEXT ITERATION.`,
-    task: 'RAISE ITER TO 3 AND EXECUTE',
+PASS 2 USES THE SAME RULE ON EACH NEW ~F~. FOUR STEPS BECOME SIXTEEN.`,
+    task: 'EXECUTE AT ITER 0, THEN 1, 2 AND 3',
     check: p => p.iter >= 3
   },
   {
     title: 'BRANCHES',
-    preset: { ...PRESETS.branch, rules: { F: 'F[+F]F' } },
-    body: `READ ~F[+F]F~ IN THREE PIECES: STEM, LEFT BRANCH, STEM.
-AT ~[~ THE PEN SAVES ITS PLACE AND DIRECTION.
-AT ~]~ IT RETURNS THERE WITHOUT DRAWING ON THE WAY BACK.
+    preset: { ...PRESETS.branch, iter: 1, rules: { F: 'F[+F]F' } },
+    body: `IN ~F[+F]F~, THE FIRST ~F~ DRAWS A STEP ALONG THE STEM.
+~[~ SAVES THE PEN'S PLACE AND DIRECTION. ~+F~ DRAWS A BRANCH.
+~]~ RETURNS THE PEN TO THE FORK, FACING ALONG THE STEM AGAIN.
 
-THE BRANCH STAYS ON THE PAGE. THE LAST ~F~ CARRIES ON UP THE STEM.`,
+THE LAST ~F~ EXTENDS THE STEM. WHAT WOULD ~[-F]~ ADD?`,
     task: 'ADD [-F] TO THE END OF THE F RULE AND EXECUTE',
     check: p => (p.rules.F || '').includes('[-F]')
   },
@@ -2284,11 +2285,10 @@ function onRunComplete() {
   if (ui.stage === 'intro') {
     ui.stage = 'introDone';
     showCardSoon('THE MACHINE',
-      `THAT TREE BEGAN WITH ONE LETTER, ~X~. SIX PASSES THROUGH THE RULES
-GAVE THE ROWS OF LETTERS AND SIGNS ON THE MIDDLE SCREEN.
-THE PEN READ THOSE SIGNS AND DREW THE TREE.
+      `THE LETTERS AND SIGNS YOU SAW ON THE MIDDLE SCREEN CAME FROM
+AN L-SYSTEM. THE PEN READ THEM TO DRAW THE TREE, BRANCH BY BRANCH.
 
-LET'S TRY IT WITH ONE LETTER AND NO RULES.`,
+WHAT WOULD IT DRAW IF WE GAVE IT JUST ONE LETTER?`,
       '#ffb648', [{ label: 'CONTINUE', fn: () => startLesson(0) }], 1.6, { onClose: () => startLesson(0) });
     return;
   }
