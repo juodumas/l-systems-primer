@@ -25,8 +25,8 @@ summary instead of pretending to be legible.
 
 Each monitor has one job:
 
-* **GRAMMAR** - axiom, rule list, the five interpreter parameters
-  (ANGLE, ITER, STEP, GLOW, TAPER) and the room's only EXECUTE. Click the axiom
+* **GRAMMAR** - axiom, rule list, number of rewrite rounds (ITER),
+  pen settings (ANGLE, STEP, GLOW, TAPER) and the room's only EXECUTE. Click the axiom
   or a rule to edit it, or `?=` to add a new rule; click a rule's letter to
   rename it, use `-`/`+` to step parameters, `Tab` to move on, `Enter` to
   execute. LIVE redraws the current program after each edit without animating
@@ -83,7 +83,8 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 ## Lessons and cards
 
 Use BACK and NEXT to move between lessons. BACK on A LINE reopens THE MACHINE;
-BACK on the FREE PLAY card returns to lesson 6. HIDE puts the card away without
+BACK on the FREE PLAY card loads lesson 6. To keep a free-play grammar for later,
+use COPY GRAMMAR before leaving. HIDE puts the card away without
 leaving the lesson. The room still works around an open card: pan, zoom, edit
 a rule or press EXECUTE. Drag the background upwards to bring GRAMMAR above
 the card, even when zoomed out. A completed exercise is marked DONE; you decide when
@@ -144,6 +145,7 @@ Debug hook: `window.__P` exposes camera, run state, program, monitors and
   letters. LIVE and EXECUTE share the same cap, and the preview is built in
   slices with a soft per-frame budget, so typing stays responsive while a large
   preview is prepared.
-* LIVE keeps two scratch canvases of 1440×1460 pixels (about 16 MiB together
-  at four bytes per pixel) in addition to the two display layers.
+* The pen draws on two fitted layers: 1064×1144 pixels for the line,
+  532×572 for its afterglow. LIVE uses a second pair while preparing a preview.
+  All four together need about 11.6 MiB of pixel storage.
 * Free play presets (`1`–`6`) are keyboard-driven; press `L` or click `FREE PLAY` in the top bar to reopen the list.

@@ -9,6 +9,7 @@ const W = 640, H = 360;
 const WORLD = { w: 760, h: 1100 };
 const FLOOR_Y = 886, CASING_TOP = 694;
 const STROKE_WIDTH = 1.7;
+const FIT_W = 520, FIT_H = 560;
 const MAX_ZOOM = 2.6;
 // The plant leaves the top of the middle monitor, wherever that monitor is.
 function p3Origin() {
@@ -498,7 +499,7 @@ const LSYS = (() => {
   function fit(bounds, origin) {
     const w = Math.max(bounds.maxX - bounds.minX, 1);
     const h = Math.max(bounds.maxY - bounds.minY, 1);
-    const scale = Math.min(520 / w, 560 / h, 1e4);
+    const scale = Math.min(FIT_W / w, FIT_H / h, 1e4);
     const ox = origin.x - ((bounds.minX + bounds.maxX) / 2) * scale;
     const oy = origin.y - bounds.maxY * scale;
     return {
@@ -564,22 +565,22 @@ const PRESETS = {
    base: every segment at its settled brightness.
    glow: the most recent segments, decaying. This is the afterglow parameter.
    --------------------------------------------------------------------------- */
-// A generous margin around the room: the camera can pan a little beyond it,
-// the plant travels with it.
-const PLANT_PAD = { x: 340, y: 180 };
-function makeLayer() {
+// fit() centres every drawing in this patch above RESULT. Panning the room
+// doesn't enlarge the drawing. Keep sharp ink at 2x, the soft afterglow at 1x.
+const INK_PAD = 6;
+const inkBox = { x: p3Origin().x - FIT_W / 2 - INK_PAD, y: p3Origin().y - FIT_H - INK_PAD,
+  w: FIT_W + 2 * INK_PAD, h: FIT_H + 2 * INK_PAD };
+function makeLayer(density) {
   const c = document.createElement('canvas');
-  c.width = WORLD.w + PLANT_PAD.x * 2;
-  c.height = WORLD.h + PLANT_PAD.y * 2;
+  c.width = inkBox.w * density;
+  c.height = inkBox.h * density;
   const g = c.getContext('2d');
-  g.imageSmoothingEnabled = false;
-  g.lineCap = 'round';
-  g.lineJoin = 'round';
-  g.translate(PLANT_PAD.x, PLANT_PAD.y);
-  return { c, g };
+  g.lineCap = g.lineJoin = 'round';
+  g.setTransform(density, 0, 0, density, -inkBox.x * density, -inkBox.y * density);
+  return { c, g, density };
 }
-const plantBase = makeLayer();
-const plantGlow = makeLayer();
+const plantBase = makeLayer(2);
+const plantGlow = makeLayer(1);
 
 function clearLayer(layer) {
   const g = layer.g;
@@ -611,7 +612,7 @@ function drawSegment(layer, x1, y1, x2, y2, color, width, alpha) {
 // leave half a tree behind.
 let liveBase = null, liveGlow = null;
 function ensureLiveLayers() {
-  if (!liveBase) { liveBase = makeLayer(); liveGlow = makeLayer(); }
+  if (!liveBase) { liveBase = makeLayer(plantBase.density); liveGlow = makeLayer(plantGlow.density); }
 }
 function copyLayer(from, to) {
   const g = to.g;
@@ -626,12 +627,24 @@ function copyLayer(from, to) {
 
 function plantCrop() {
   const b = run.placed.box;
-  const pad = 6;
-  const sx = clamp(Math.floor(b.x1 + PLANT_PAD.x - pad), 0, plantBase.c.width);
-  const sy = clamp(Math.floor(b.y1 + PLANT_PAD.y - pad), 0, plantBase.c.height);
-  const sx2 = clamp(Math.ceil(b.x2 + PLANT_PAD.x + pad), sx, plantBase.c.width);
-  const sy2 = clamp(Math.ceil(b.y2 + PLANT_PAD.y + pad), sy, plantBase.c.height);
-  return { sx, sy, sw: sx2 - sx, sh: sy2 - sy, dx: sx - PLANT_PAD.x, dy: sy - PLANT_PAD.y };
+  const x = Math.max(0, Math.floor(b.x1 - inkBox.x - INK_PAD));
+  const y = Math.max(0, Math.floor(b.y1 - inkBox.y - INK_PAD));
+  const right = Math.min(inkBox.w, Math.ceil(b.x2 - inkBox.x + INK_PAD));
+  const bottom = Math.min(inkBox.h, Math.ceil(b.y2 - inkBox.y + INK_PAD));
+  return { x, y, w: right - x, h: bottom - y };
+}
+function paintPlant(g, glow) {
+  const { x, y, w, h } = plantCrop();
+  g.save();
+  g.imageSmoothingEnabled = true; // the strokes are not pixel lettering
+  const paint = ({ c, density: d }) => g.drawImage(c, x * d, y * d, w * d, h * d, inkBox.x + x, inkBox.y + y, w, h);
+  paint(plantBase);
+  if (glow) {
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = .85;
+    paint(plantGlow);
+  }
+  g.restore();
 }
 
 function fadeGlow(dt) {
@@ -641,9 +654,9 @@ function fadeGlow(dt) {
   g.fillStyle = `rgba(0,0,0,${clamp(dt / Math.max(.2, program.glow), 0, 1)})`;
   if (run.placed) {
     const c = plantCrop();
-    if (c.sw > 0 && c.sh > 0) g.fillRect(c.dx, c.dy, c.sw, c.sh);
+    g.fillRect(inkBox.x + c.x, inkBox.y + c.y, c.w, c.h);
   } else {
-    g.fillRect(-PLANT_PAD.x, -PLANT_PAD.y, plantGlow.c.width, plantGlow.c.height);
+    g.fillRect(inkBox.x, inkBox.y, inkBox.w, inkBox.h);
   }
   g.restore();
 }
@@ -1435,14 +1448,7 @@ function ensureBgCache(mode, settledPlant) {
   drawBackdrop(g);
   for (const m of MONITOR_LIST) drawPool(g, m, screenPower[m.phos.id]);
   if (mode === 'settled') {
-    if (settledPlant) {
-      const c = plantCrop();
-      if (c.sw > 0 && c.sh > 0) {
-        g.imageSmoothingEnabled = camera.zoom < .95;
-        g.drawImage(plantBase.c, c.sx, c.sy, c.sw, c.sh, c.dx, c.dy, c.sw, c.sh);
-        g.imageSmoothingEnabled = false;
-      }
-    }
+    if (settledPlant) paintPlant(g, false);
     for (const m of MONITOR_LIST) drawMonitorShell(g, m, screenPower[m.phos.id]);
     drawEmergence(g, false);
     g.restore();
@@ -3112,21 +3118,7 @@ function frameBody() {
   }
 
   if (!camStill || livePlant) {
-    if (run.placed) {
-      const c = plantCrop();
-      if (c.sw > 0 && c.sh > 0) {
-        ctx.imageSmoothingEnabled = camera.zoom < .95;
-        ctx.save();
-        ctx.drawImage(plantBase.c, c.sx, c.sy, c.sw, c.sh, c.dx, c.dy, c.sw, c.sh);
-        if (run.glowDirty) {
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = .85;
-          ctx.drawImage(plantGlow.c, c.sx, c.sy, c.sw, c.sh, c.dx, c.dy, c.sw, c.sh);
-        }
-        ctx.restore();
-        ctx.imageSmoothingEnabled = false;
-      }
-    }
+    if (run.placed) paintPlant(ctx, run.glowDirty);
     drawDust(t, false);
     screenGlassCached = camStill;
     for (let i = 0; i < MONITOR_LIST.length; i++) {
