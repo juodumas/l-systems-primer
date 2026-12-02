@@ -188,8 +188,8 @@ ctx.imageSmoothingEnabled = false;
 
 const canvasEl = canvas;
 const live = document.getElementById('live');
-const copyButton = document.getElementById('copy-json');
-const copyDialog = document.getElementById('copy-dialog');
+const grammarTools = document.getElementById('grammar-tools');
+const grammarDialog = document.getElementById('grammar-dialog');
 
 // The page draws in a 640x360 world; the backing store follows the viewport so
 // text and linework are sharp at any window size. `viewScale` is device pixels
@@ -2129,7 +2129,7 @@ function dismissCard() {
 
 function setAppsLive(enabled) {
   ui.appsLive = enabled;
-  copyButton.hidden = !enabled;
+  grammarTools.hidden = !enabled;
 }
 
 function startLesson(i, opts) {
@@ -2199,27 +2199,81 @@ function startFree() {
   saveSessionSoon();
 }
 
-/* ---- copy the current grammar, without the reader's session -------------- */
-let copyFeedbackTimer = 0;
+/* ---- grammar exchange --------------------------------------------------- */
+const copyButton = document.getElementById('copy-grammar');
+const loadButton = document.getElementById('load-grammar');
+const applyButton = document.getElementById('apply-grammar');
+const closeButton = document.getElementById('close-grammar');
+const grammarText = document.getElementById('grammar-text');
+const grammarError = document.getElementById('grammar-error');
+
+function pixelLabel(el, label = el.textContent) {
+  const ink = document.createElement('canvas');
+  ink.width = textWidth(label); ink.height = 7;
+  ink.setAttribute('aria-hidden', 'true');
+  text(ink.getContext('2d'), label, 0, 0, '#c8e6d5');
+  el.replaceChildren(label, ink); // the native label remains for assistive technology
+}
+document.querySelectorAll('.pixel-label').forEach(el => pixelLabel(el));
+
+function openGrammarDialog(snapshot) {
+  const copying = snapshot !== undefined;
+  pixelLabel(document.getElementById('grammar-title'), copying ? 'COPY GRAMMAR' : 'LOAD GRAMMAR');
+  document.getElementById('grammar-help').textContent = copying
+    ? 'Copy the selected JSON with your device’s Copy command. Use LOAD GRAMMAR to bring it back.'
+    : 'Paste the JSON from COPY GRAMMAR. LOAD replaces the grammar and its settings, not your lesson progress. With LIVE off, press EXECUTE to draw it.';
+  grammarText.readOnly = copying;
+  grammarText.value = copying ? snapshot : '';
+  grammarText.removeAttribute('aria-invalid');
+  grammarError.textContent = '';
+  applyButton.hidden = copying;
+  pixelLabel(closeButton, copying ? 'DONE' : 'CANCEL');
+  grammarDialog.showModal();
+  grammarText.focus();
+  if (copying) grammarText.select();
+}
+let copyRequest = 0, feedbackTimer;
+function resetGrammarLabels() {
+  clearTimeout(feedbackTimer);
+  pixelLabel(copyButton, 'COPY GRAMMAR');
+  pixelLabel(loadButton, 'LOAD GRAMMAR');
+}
+function grammarFeedback(button, label, message) {
+  pixelLabel(button, label);
+  live.textContent = message;
+  feedbackTimer = setTimeout(resetGrammarLabels, 2000);
+}
 copyButton.addEventListener('click', async () => {
-  clearTimeout(copyFeedbackTimer);
-  copyButton.textContent = 'COPY JSON';
+  const request = ++copyRequest;
+  resetGrammarLabels();
   const json = JSON.stringify(programData(program), null, 2);
-  try {
-    await navigator.clipboard.writeText(json);
-  } catch {
-    // No Clipboard API (e.g. plain HTTP), denied permission, or a file: URL.
-    // Leave the exact snapshot selectable with the device's own Copy command.
-    const field = document.getElementById('copy-text');
-    field.value = json;
-    if (!copyDialog.open) copyDialog.showModal();
-    field.focus();
-    field.select();
+  try { await navigator.clipboard.writeText(json); }
+  catch {
+    if (request === copyRequest) openGrammarDialog(json); // denied, unavailable, or file: URL
     return;
   }
-  live.textContent = 'Copied grammar and parameters as JSON.';
-  copyButton.textContent = 'COPIED';
-  copyFeedbackTimer = setTimeout(() => { copyButton.textContent = 'COPY JSON'; }, 2000);
+  if (request === copyRequest) grammarFeedback(copyButton, 'COPIED', 'Grammar copied. Use Load Grammar to restore it.');
+});
+loadButton.addEventListener('click', () => { ++copyRequest; resetGrammarLabels(); openGrammarDialog(); });
+closeButton.addEventListener('click', () => grammarDialog.close());
+applyButton.addEventListener('click', () => {
+  let p, error;
+  try { p = JSON.parse(grammarText.value); error = programError(p); }
+  catch { error = 'Not valid JSON. Paste the whole grammar, including both braces.'; }
+  if (error) {
+    grammarError.textContent = error;
+    grammarText.setAttribute('aria-invalid', 'true');
+    grammarText.focus();
+    return;
+  }
+  // A second copy of the same program (even with reordered keys) is not an
+  // edit. Leave the drawing, TRACE position and any run in flight alone.
+  const same = p.axiom === program.axiom && EDIT_LAYOUT.params.every(({key}) => p[key] === program[key]) &&
+    Object.keys(p.rules).length === Object.keys(program.rules).length &&
+    Object.keys(p.rules).every(k => p.rules[k] === program.rules[k]);
+  if (!same) loadProgram(p);
+  grammarDialog.close();
+  grammarFeedback(loadButton, same ? 'UNCHANGED' : 'LOADED', same ? 'This grammar is already loaded.' : 'Grammar and settings loaded.');
 });
 
 /* ---- session -------------------------------------------------------------
@@ -2254,17 +2308,25 @@ function flushPendingSave() {
 window.addEventListener('pagehide', flushPendingSave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushPendingSave(); });
 
-function validProgram(p) {
+function programError(p) {
   const symbols = s => typeof s === 'string' && !/[^A-Z+\-\[\]]/.test(s);
-  if (!p || !symbols(p.axiom) || !p.rules || typeof p.rules !== 'object' || Array.isArray(p.rules)) return false;
-  if (!Object.entries(p.rules).every(([k, v]) => /^[A-Z]$/.test(k) && symbols(v))) return false;
-  return Number.isInteger(p.iter) && EDIT_LAYOUT.params.every(({ key, min, max }) =>
-    Number.isFinite(p[key]) && p[key] >= min && p[key] <= max);
+  if (!p || !symbols(p.axiom)) return 'The axiom must be a string using A–Z, +, -, [ or ].';
+  if (!p.rules || typeof p.rules !== 'object' || Array.isArray(p.rules)) return 'Expected a rules object, such as {"F":"FF"}.';
+  for (const [k, v] of Object.entries(p.rules)) {
+    if (!/^[A-Z]$/.test(k)) return 'Each rule name must be one letter, A–Z.';
+    if (!symbols(v)) return 'Rule ' + k + ' must be a string using A–Z, +, -, [ or ].';
+  }
+  for (const {key, min, max} of EDIT_LAYOUT.params) {
+    if (!Number.isFinite(p[key]) || p[key] < min || p[key] > max || (key === 'iter' && !Number.isInteger(p[key]))) {
+      return key.toUpperCase() + ' must be ' + (key === 'iter' ? 'a whole number' : 'a number') + ' from ' + min + ' to ' + max + '.';
+    }
+  }
+  return '';
 }
 function restoreSession() {
   let d;
   try { d = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (e) { return false; }
-  if (!d || d.v !== 3 || !validProgram(d.program)) return false;
+  if (!d || d.v !== 3 || programError(d.program)) return false;
   if (d.stage !== 'free' && (d.stage !== 'play' || !Number.isInteger(d.lesson) ||
       d.lesson < 0 || d.lesson >= LESSONS.length)) return false;
   Object.assign(program, programData(d.program)); // ignore rev and any unknown saved keys
@@ -2892,7 +2954,7 @@ window.addEventListener('keydown', ev => {
   // must not type letters in the editor or trigger the room's Shift+R reset.
   // Some keyboard layouts need AltGr (or Option) to type the pen symbols.
   const altSymbol = ev.altKey && ui.focus === 'p1' && editor.field && /^[+\-\[\]]$/.test(ev.key);
-  if (copyDialog.open || ev.target === copyButton || ev.metaKey ||
+  if (grammarDialog.open || ev.target === copyButton || ev.target === loadButton || ev.metaKey ||
       ((ev.ctrlKey || ev.altKey) && !altSymbol)) return;
   wake();
   if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }

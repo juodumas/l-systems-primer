@@ -97,10 +97,12 @@ and LIVE setting in this browser's `localStorage`. It also saves the last edit
 when you leave the page. Clearing site data removes that progress. If storage
 is blocked the primer still runs, but cannot keep your place.
 
-After the intro, **COPY JSON** in the top strip copies the axiom, rules, angle,
-iteration count, step, glow and taper. It exports the program, not your lesson
-history. If the browser denies clipboard access, a box opens with the JSON
-selected for you to copy.
+After the intro, **COPY GRAMMAR** copies the axiom, rules and all five settings
+as JSON. Keep the text somewhere safe. If clipboard access is blocked, copy the
+selected text in the dialog. To restore it, choose **LOAD GRAMMAR**, paste the
+whole text, then choose **LOAD**. Invalid text and Cancel leave the room alone.
+Loading a changed grammar works like an edit: LIVE previews it if enabled, but
+only EXECUTE counts as a run. Neither command changes your lesson progress.
 
 | key | action |
 | --- | ------ |

@@ -9,11 +9,12 @@ body {
   touch-action: none; user-select: none; -webkit-user-select: none;
 }
 #stage {
+  container-type: inline-size;
   position: relative;
   width: min(100vw, calc(100vh * 16 / 9));
   height: min(100vh, calc(100vw * 9 / 16));
 }
-canvas {
+#game {
   display: block; width: 100%; height: 100%;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
@@ -26,20 +27,45 @@ canvas {
   overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
 }
 
-/* The control sits in the canvas top strip, between the title and lesson. */
-#copy-json {
-  position: absolute; top: 0; left: 24%; height: max(1.6em, 4.17%);
-  padding: 0 .65em; border: 1px solid #426450; border-radius: 0;
-  font: max(.65rem, min(1.3vw, 2.31vh))/1 monospace;
-  color: #b4d1c1; background: #070d09; cursor: pointer;
+/* The labels use the room's 5x7 pixels. The controls themselves are native. */
+.pixel-label { font-size: 0; }
+.pixel-label canvas {
+  vertical-align: middle; width: auto; height: var(--ink-height, 14px);
+  image-rendering: pixelated;
 }
-#copy-json:hover, #copy-json:focus-visible { color: #dfffeb; border-color: #b4d1c1; }
-#copy-dialog {
-  width: min(32rem, 92vw); max-height: 94vh; padding: 1rem;
-  background: #08110c; color: #dcebe2; border: 1px solid #82ab94; font: 1rem/1.4 monospace;
+button.pixel-label {
+  appearance: none; border: 2px solid #446450; border-radius: 0;
+  background: #07110b; color: #c8e6d5; cursor: pointer;
 }
-#copy-dialog::backdrop { background: rgba(0, 0, 0, .65); }
-#copy-title { margin: 0; font: bold 1.1em monospace; }
-#copy-text {
-  width: 100%; max-height: 45vh; font: inherit; user-select: text; -webkit-user-select: text;
+button.pixel-label:hover { background: #153320; border-color: #83ab92; }
+button.pixel-label:focus-visible, #grammar-text:focus-visible { outline: 2px solid #b3f9c9; outline-offset: 1px; }
+#grammar-tools:not([hidden]) {
+  --dot: max(1px, .15625cqw); /* one room pixel, but keep small windows legible */
+  --ink-height: calc(7 * var(--dot));
+  position: absolute; top: 0; left: 18%; height: max(13px, 4.17%);
+  display: flex; align-items: center; gap: calc(4 * var(--dot));
+}
+#grammar-tools button { position: relative; border-width: var(--dot); width: calc(80 * var(--dot)); height: calc(13 * var(--dot)); padding: 0; }
+@media (any-pointer: coarse) {
+  /* A fingertip needn't fit inside a 13-pixel frame. */
+  #grammar-tools button::after { content: ''; position: absolute; inset: 0; min-height: 24px; }
+}
+#grammar-dialog {
+  width: min(33rem, 94vw); max-height: 94dvh; padding: 1rem;
+  background: #08110c; color: #dcebe2; border: 2px solid #648b74; font: 1rem/1.45 monospace;
+}
+#grammar-dialog::backdrop { background: rgb(0 0 0 / .7); }
+#grammar-title { margin: 0; }
+#grammar-help { margin: .8rem 0; }
+#grammar-text {
+  display: block; width: 100%; max-height: 40vh; padding: .5rem; resize: vertical;
+  background: #030a06; color: #c8ffdd; border: 1px solid #648b74; border-radius: 0;
+  font: inherit; user-select: text; -webkit-user-select: text; touch-action: auto;
+}
+#grammar-error { color: #ffbc69; margin: .6rem 0 0; }
+#grammar-dialog button { margin-top: .8rem; padding: .55rem .7rem; }
+@media (forced-colors: active) {
+  .pixel-label { font: bold .75rem monospace; }
+  .pixel-label canvas { display: none; }
+  #grammar-tools button { width: auto; height: auto; }
 }
