@@ -2224,9 +2224,9 @@ document.querySelectorAll('.pixel-label').forEach(el => pixelLabel(el));
 function openGrammarDialog(snapshot) {
   const copying = snapshot !== undefined;
   pixelLabel(document.getElementById('grammar-title'), copying ? 'COPY GRAMMAR' : 'LOAD GRAMMAR');
-  document.getElementById('grammar-help').textContent = copying
-    ? 'Copy the selected JSON with your device’s Copy command. Use LOAD GRAMMAR to bring it back.'
-    : 'Paste the JSON from COPY GRAMMAR. LOAD replaces the grammar and its settings, not your lesson progress. With LIVE off, press EXECUTE to draw it.';
+  pixelLabel(document.getElementById('grammar-help'), copying
+    ? 'COPY THE SELECTED TEXT MANUALLY.'
+    : 'PASTE THE TEXT FROM COPY GRAMMAR.');
   grammarText.readOnly = copying;
   grammarText.value = copying ? snapshot : '';
   grammarText.removeAttribute('aria-invalid');
