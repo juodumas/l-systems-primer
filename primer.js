@@ -19,7 +19,7 @@
 
    To add a lesson: append to LESSONS. Each needs a preset, a focus monitor,
    body text, a task line, and a check(program). To add a preset: append to
-   PRESETS. To add a symbol: extend LSYS.turtle and the reference card in one
+   PRESETS. To add a symbol: extend LSYS.cursorAdvance and the reference card in one
    place each.
    =========================================================================== */
 (() => {
@@ -221,8 +221,16 @@ function fitCanvas() {
   const r = canvasEl.getBoundingClientRect();
   canvasRect = r;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = Math.max(320, Math.round(r.width * dpr));
-  const h = Math.max(180, Math.round(r.height * dpr));
+  let w = Math.max(320, Math.round(r.width * dpr));
+  let h = Math.max(180, Math.round(r.height * dpr));
+  // The backing store costs four bytes a pixel and the page keeps several.
+  // On a 4K window at DPR 2 that is hundreds of megabytes before a line.
+  const MAX_PIXELS = 8e6;
+  if (w * h > MAX_PIXELS) {
+    const k = Math.sqrt(MAX_PIXELS / (w * h));
+    w = Math.max(320, Math.round(w * k));
+    h = Math.max(180, Math.round(h * k));
+  }
   if (canvasEl.width !== w || canvasEl.height !== h) {
     canvasEl.width = w; canvasEl.height = h;
     ctx.imageSmoothingEnabled = false;
@@ -432,82 +440,112 @@ function toggleMute() {
    5. LSYS  — pure. Everything the machine knows about rewriting lives here.
    --------------------------------------------------------------------------- */
 const LSYS = (() => {
-  const CAP = 160000;
+  const CAP = 1000000;      // one generation, checked before appending a symbol
+  const STACK = 16384;      // bracket depth; stops a string of '[' from eating memory
 
-  // Single parallel rewrite pass. Undefined symbols stand for themselves;
-  // an empty rule erases its symbol (standard D0L erasure).
-  function step(s, rules, cap) {
-    const limit = cap || CAP;
-    let out = '';
-    for (let i = 0; i < s.length; i++) {
-      const r = rules[s[i]];
-      out += (r !== undefined) ? r : s[i];
-      if (out.length > limit) throw new Error('TOO BIG');
+  // Resumable parallel rewrite. One generation is built from bounded chunks,
+  // so a million-symbol step can be spread across frames.
+  function stepStart(s, rules, cap, pieceCounts) {
+    return { s: String(s), rules, pieceCounts: pieceCounts || null, limit: cap || CAP,
+      i: 0, out: [], buf: '', len: 0, counts: Object.create(null), done: false, error: '', result: '' };
+  }
+  function stepAdvance(st, budget) {
+    if (st.done) return true;
+    const end = Math.min(st.s.length, st.i + budget);
+    while (st.i < end) {
+      const r = st.rules[st.s[st.i]];
+      const piece = r !== undefined ? r : st.s[st.i];
+      if (st.len + piece.length > st.limit) { st.error = 'TOO BIG'; st.done = true; return true; }
+      st.buf += piece;
+      st.len += piece.length;
+      // Count the replacement's rule-bearing symbols from the per-rule table:
+      // O(1) per input symbol, no matter how long the replacement is.
+      const pc = st.pieceCounts && st.pieceCounts[st.s[st.i]];
+      if (pc) for (const k in pc) st.counts[k] = (st.counts[k] || 0) + pc[k];
+      if (st.buf.length >= 65536) { st.out.push(st.buf); st.buf = ''; }
+      st.i++;
+    }
+    if (st.i >= st.s.length) {
+      if (st.buf) { st.out.push(st.buf); st.buf = ''; }
+      st.result = st.out.join('');
+      st.done = true;
+    }
+    return st.done;
+  }
+
+  function buildRuleCounts(rules) {
+    const out = Object.create(null);
+    for (const key in rules) {
+      const c = Object.create(null);
+      const r = rules[key];
+      for (let i = 0; i < r.length; i++) {
+        const ch = r[i];
+        if (Object.prototype.hasOwnProperty.call(rules, ch)) c[ch] = (c[ch] || 0) + 1;
+      }
+      out[key] = c;
     }
     return out;
   }
 
-  // Turtle interpretation. Returns unit-space segments and a bounding box.
-  // Action set (the whole vocabulary):
-  //   F G  forward, drawing
-  //   + -  turn by the angle
-  //   [ ]  push / pop the pen      everything else: rewrite-only variable
-  // TAPER is a property of the interpreter: each bracket level shortens the
-  // step. Set it to 1 for pure geometry.
-  function turtle(str, angleDeg, taper) {
-    const rad = angleDeg * Math.PI / 180;
-    const t = (taper === undefined) ? 1 : taper;
-    let x = 0, y = 0, a = -Math.PI / 2, len = 1;
-    const stack = [];
-    const segs = [];
-    let minX = 0, minY = 0, maxX = 0, maxY = 0;
-    let drew = 0;
-    for (let i = 0; i < str.length; i++) {
-      const c = str[i];
+  // Turtle cursor. One pass finds bounds and the F/G count; a second pass with
+  // the same cursor draws at fitted coordinates. No segment array is kept.
+  function cursorStart(str, angleDeg, taper) {
+    return {
+      str, rad: angleDeg * Math.PI / 180, taper: (taper === undefined) ? 1 : taper,
+      i: 0, x: 0, y: 0, a: -Math.PI / 2, len: 1, stack: [],
+      minX: 0, minY: 0, maxX: 0, maxY: 0, drew: 0, done: false, error: ''
+    };
+  }
+  function cursorAdvance(cur, budget, onSeg) {
+    if (cur.done) return true;
+    const end = Math.min(cur.str.length, cur.i + budget);
+    const rad = cur.rad, taper = cur.taper;
+    for (; cur.i < end; cur.i++) {
+      const c = cur.str[cur.i];
       if (c === 'F' || c === 'G') {
-        const nx = x + Math.cos(a) * len;
-        const ny = y + Math.sin(a) * len;
-        segs.push({ x1: x, y1: y, x2: nx, y2: ny, i });
-        x = nx; y = ny;
-        if (x < minX) minX = x; if (x > maxX) maxX = x;
-        if (y < minY) minY = y; if (y > maxY) maxY = y;
-        drew++;
+        const nx = cur.x + Math.cos(cur.a) * cur.len;
+        const ny = cur.y + Math.sin(cur.a) * cur.len;
+        if (onSeg) onSeg(cur.x, cur.y, nx, ny, cur.i);
+        cur.x = nx; cur.y = ny;
+        if (nx < cur.minX) cur.minX = nx; if (nx > cur.maxX) cur.maxX = nx;
+        if (ny < cur.minY) cur.minY = ny; if (ny > cur.maxY) cur.maxY = ny;
+        cur.drew++;
       } else if (c === '+') {
-        a -= rad;
+        cur.a -= rad;
       } else if (c === '-') {
-        a += rad;
+        cur.a += rad;
       } else if (c === '[') {
-        stack.push({ x, y, a, len });
-        len *= t;
+        if (cur.stack.length >= STACK) { cur.error = 'TOO DEEP'; cur.done = true; return true; }
+        cur.stack.push({ x: cur.x, y: cur.y, a: cur.a, len: cur.len });
+        cur.len *= taper;
       } else if (c === ']') {
-        const s = stack.pop();
-        if (s) { x = s.x; y = s.y; a = s.a; len = s.len; }
+        const st = cur.stack.pop();
+        if (st) { cur.x = st.x; cur.y = st.y; cur.a = st.a; cur.len = st.len; }
       }
     }
-    return { segs, drew, bbox: { minX, minY, maxX, maxY } };
+    if (cur.i >= cur.str.length) cur.done = true;
+    return cur.done;
   }
-
-  // Unit geometry -> world pixels. The drawing hangs from the middle monitor.
-  function place(geo, origin) {
-    const b = geo.bbox;
-    const w = Math.max(b.maxX - b.minX, 1);
-    const h = Math.max(b.maxY - b.minY, 1);
+  function fit(bounds, origin) {
+    const w = Math.max(bounds.maxX - bounds.minX, 1);
+    const h = Math.max(bounds.maxY - bounds.minY, 1);
     const scale = Math.min(520 / w, 560 / h, 1e4);
-    const ox = origin.x - ((b.minX + b.maxX) / 2) * scale;
-    const oy = origin.y - b.maxY * scale;
-    const segs = geo.segs.map(s => ({
-      x1: ox + s.x1 * scale, y1: oy + s.y1 * scale,
-      x2: ox + s.x2 * scale, y2: oy + s.y2 * scale,
-      i: s.i
-    }));
-    const box = {
-      x1: ox + b.minX * scale, y1: oy + b.minY * scale,
-      x2: ox + b.maxX * scale, y2: oy + b.maxY * scale
+    const ox = origin.x - ((bounds.minX + bounds.maxX) / 2) * scale;
+    const oy = origin.y - bounds.maxY * scale;
+    return {
+      box: { x1: ox + bounds.minX * scale, y1: oy + bounds.minY * scale,
+             x2: ox + bounds.maxX * scale, y2: oy + bounds.maxY * scale },
+      scale, ox, oy, drew: bounds.drew
     };
-    return { segs, box, scale };
+  }
+  // Synchronous bounds for EXECUTE; the preview uses cursorAdvance in slices.
+  function bounds(str, angleDeg, taper) {
+    const c = cursorStart(str, angleDeg, taper);
+    while (!cursorAdvance(c, 65536, null) && !c.error) {}
+    return c;
   }
 
-  return { step, turtle, place, CAP };
+  return { stepStart, stepAdvance, buildRuleCounts, cursorStart, cursorAdvance, bounds, fit, CAP, STACK };
 })();
 
 /* ---------------------------------------------------------------------------
@@ -515,6 +553,7 @@ const LSYS = (() => {
    --------------------------------------------------------------------------- */
 const program = {
   axiom: 'X',
+  rev: 0,
   rules: { X: 'F[+X][-X]FX', F: 'FF' },
   angle: 25,
   iter: 5,
@@ -529,8 +568,10 @@ function cloneProgram(p) {
 function loadProgram(p) {
   const c = cloneProgram(p);
   Object.assign(program, c);
+  program.rev = (program.rev || 0) + 1;
   editor.field = null;
   editor.scroll = 0;
+  editor.ruleScroll = 0;
   trace.gen = 0;
   trace.scroll = 0;
   trace.pin = -1;
@@ -583,16 +624,34 @@ function clearPlant() {
   clearLayer(plantGlow);
 }
 
-function drawSegment(layer, s, color, width, alpha) {
+function drawSegment(layer, x1, y1, x2, y2, color, width, alpha) {
   const g = layer.g;
   g.strokeStyle = color;
   g.globalAlpha = alpha;
   g.lineWidth = width;
   g.beginPath();
-  g.moveTo(s.x1, s.y1);
-  g.lineTo(s.x2, s.y2);
+  g.moveTo(x1, y1);
+  g.lineTo(x2, y2);
   g.stroke();
   g.globalAlpha = 1;
+}
+
+// Scratch copies of the plant layers. LIVE draws into these and commits with a
+// blit only when the whole preview is complete, so a cancelled preview cannot
+// leave half a tree behind.
+let liveBase = null, liveGlow = null;
+function ensureLiveLayers() {
+  if (!liveBase) { liveBase = makeLayer(); liveGlow = makeLayer(); }
+}
+function copyLayer(from, to) {
+  const g = to.g;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // `copy` replaces the destination in one pass; clearRect + drawImage is two
+  // full-layer touches, and this runs on the frame that commits a preview.
+  g.globalCompositeOperation = 'copy';
+  g.drawImage(from.c, 0, 0);
+  g.restore();
 }
 
 function plantCrop() {
@@ -625,15 +684,236 @@ function fadeGlow(dt) {
 const run = {
   active: false, done: false, error: '', liveLimit: false,
   str: '', total: 0, t0: 0, dur: 1, p: 0,
-  placed: null, drawnIdx: -1, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
-  executions: 0, doneAt: 0, glowDirty: false,
-  origin: { x: 0, y: 0 }, scroll: 0, wrap: null,
+  placed: null, cur: null, shown: 0, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
+  executions: 0, doneAt: 0, glowDirty: false, livePaused: false,
+  origin: { x: 0, y: 0 }, scroll: 0,
   last: null
 };
+
+// One latest-revision job does all the expensive work in small slices. It is
+// driven from frame(); editing, EXECUTE, a preset change or LIVE-off replaces
+// it. This is what keeps a million-symbol preview from swallowing keystrokes.
+const WORK_MS = 3.5;
+const work = {
+  rev: -1, phase: 'idle', startAt: 0,
+  steps: [], gen: 0, step: null, complete: false, error: '',
+  cursor: null, fit: null, drawCur: null, str: ''
+};
+function cancelWork() {
+  work.phase = 'idle';
+  work.step = null; work.cursor = null; work.drawCur = null;
+  // The cache owns any strings still needed for TRACE; releasing these drops
+  // abandoned derivations instead of keeping them alive with the job object.
+  work.steps = [];
+  work.str = '';
+  work.stats = [];
+  work.count = null;
+  work.pieceCounts = null;
+  work.pieceState = null;
+  work.startAt = 0;
+}
+function requestWork(delay) {
+  cancelWork();
+  work.rev = program.rev;
+  work.steps = [String(program.axiom || '').toUpperCase()];
+  work.gen = 0;
+  work.error = work.steps[0].length > LSYS.CAP ? 'TOO BIG' : '';
+  work.complete = program.iter === 0 && !work.error;
+  work.cursor = null; work.fit = null; work.drawCur = null; work.str = '';
+  work.startAt = now() + (delay === undefined ? .1 : delay);
+  work.phase = 'wait';
+  work.stats = [null];
+  work.count = null;
+  work.pieceCounts = null;
+  work.pieceState = null;
+  derivCache = { rev: work.rev, steps: work.steps, stats: work.stats, complete: work.complete, pending: true };
+  if (trace.gen > 0) trace.gen = 0;
+  trace.win = null;
+}
+function beginLive() {
+  if (run.active) { cancelWork(); return false; }
+  run.livePaused = false;
+  if (derivCache.rev === program.rev && derivCache.complete && !derivCache.pending) {
+    cancelWork();
+    work.rev = program.rev;
+    work.steps = derivCache.steps;
+    work.complete = true;
+    work.error = '';
+    work.phase = 'preview';
+    work.cursor = null; work.fit = null; work.drawCur = null;
+  } else {
+    requestWork(0);
+    work.phase = 'wait';
+  }
+}
+// What the current job draws always comes from the latest prepared string.
+function finalWorkString() {
+  return work.steps.length ? work.steps[work.steps.length - 1] : '';
+}
+function finishDerivation() {
+  work.step = null;              // drop any half-built generation
+  derivCache.complete = work.complete;
+  derivCache.pending = false;
+  derivCache.rev = work.rev;
+  if (work.error && ui.live) run.liveLimit = true;
+  if (trace.gen > work.steps.length - 1) trace.gen = Math.max(0, work.steps.length - 1);
+  trace.win = null;
+  if (ui.live && work.complete && !run.livePaused) {
+    work.phase = 'preview';
+    work.cursor = null; work.fit = null; work.drawCur = null;
+  } else {
+    work.phase = 'idle';
+  }
+}
+function updateWork() {
+  if (work.phase === 'idle') return;
+  if (work.rev !== program.rev) { cancelWork(); return; }
+  if (work.phase === 'wait') {
+    if (now() < work.startAt) return;
+    if (work.error) { finishDerivation(); return; }
+    if (work.complete && work.stats[0] !== null) {
+      derivCache.complete = true;
+      derivCache.pending = false;
+      derivCache.rev = work.rev;
+    }
+    work.phase = work.stats[0] === null ? 'count' : (work.complete ? ((ui.live && !run.livePaused) ? 'preview' : 'idle') : 'derive');
+    if (work.phase === 'idle') return;
+    if (work.phase === 'preview') { work.cursor = null; work.fit = null; work.drawCur = null; }
+  }
+  if (work.phase === 'count') {
+    if (!work.count) work.count = { counts: Object.create(null), i: 0 };
+    const st = work.count;
+    const str = work.steps[0];
+    const end = Math.min(str.length, st.i + 65536);
+    for (; st.i < end; st.i++) {
+      const c = str[st.i];
+      if (Object.prototype.hasOwnProperty.call(program.rules, c)) st.counts[c] = (st.counts[c] || 0) + 1;
+    }
+    if (st.i >= str.length) {
+      work.stats[0] = countsToEntries(st.counts);
+      work.count = null;
+      if (work.complete) {
+        derivCache.complete = true;
+        derivCache.pending = false;
+        derivCache.rev = work.rev;
+      }
+      work.phase = work.complete ? ((ui.live && !run.livePaused) ? 'preview' : 'idle') : 'rules';
+      if (work.phase === 'preview') { work.cursor = null; work.fit = null; work.drawCur = null; }
+      if (work.phase === 'idle') return;
+    }
+    return;
+  }
+  if (work.phase === 'rules') {
+    if (!work.pieceState) {
+      work.pieceState = { keys: Object.keys(program.rules), ri: 0, ci: 0, out: Object.create(null) };
+    }
+    const st = work.pieceState;
+    let budget = 20000;
+    while (st.ri < st.keys.length && budget > 0) {
+      const key = st.keys[st.ri];
+      const body = program.rules[key];
+      const out = st.out[key] || (st.out[key] = Object.create(null));
+      const from = st.ci;
+      const take = Math.min(body.length - from, budget);
+      for (let i = from; i < from + take; i++) {
+        const ch = body[i];
+        if (Object.prototype.hasOwnProperty.call(program.rules, ch)) out[ch] = (out[ch] || 0) + 1;
+      }
+      budget -= take;
+      st.ci += take;
+      if (st.ci >= body.length) { st.ri++; st.ci = 0; }
+    }
+    if (st.ri >= st.keys.length) {
+      work.pieceCounts = st.out;
+      work.pieceState = null;
+      work.phase = 'derive';
+    }
+    return;
+  }
+  const end = performance.now() + WORK_MS;
+  while (performance.now() < end) {
+    if (work.rev !== program.rev) { cancelWork(); return; }
+    if (work.phase === 'derive') {
+      if (!work.step) work.step = LSYS.stepStart(work.steps[work.steps.length - 1], program.rules, LSYS.CAP, work.pieceCounts);
+      LSYS.stepAdvance(work.step, 2048);
+      if (work.step.done) {
+        if (work.step.error) {
+          work.error = work.step.error;
+          work.complete = false;
+          finishDerivation();
+          return;
+        }
+        work.steps.push(work.step.result);
+        work.stats.push(countsToEntries(work.step.counts));
+        work.gen++;
+        work.step = null;
+        if (work.gen >= program.iter) { work.complete = true; finishDerivation(); return; }
+      }
+      continue;
+    }
+    if (work.phase === 'preview') {
+      const str = finalWorkString();
+      if (!work.cursor) {
+        work.cursor = LSYS.cursorStart(str, program.angle, program.taper);
+        work.str = str;
+      }
+      LSYS.cursorAdvance(work.cursor, 2048, null);
+      if (work.cursor.done) {
+        if (work.cursor.error) { run.error = work.cursor.error; work.phase = 'idle'; return; }
+        if (!work.cursor.drew) { run.error = 'NOTHING TO DRAW'; work.phase = 'idle'; return; }
+        work.fit = LSYS.fit(work.cursor, p3Origin());
+        ensureLiveLayers();
+        clearLayer(liveBase); clearLayer(liveGlow);
+        work.drawCur = LSYS.cursorStart(str, program.angle, program.taper);
+        work.phase = 'draw';
+      }
+      continue;
+    }
+    if (work.phase === 'draw') {
+      const f = work.fit;
+      const scale = f.scale, ox = f.ox, oy = f.oy;
+      LSYS.cursorAdvance(work.drawCur, 256, (x1, y1, x2, y2) => {
+        drawSegment(liveBase, ox + x1 * scale, oy + y1 * scale, ox + x2 * scale, oy + y2 * scale,
+          MONITORS.p3.phos.main, 1.7, .95);
+        drawSegment(liveGlow, ox + x1 * scale, oy + y1 * scale, ox + x2 * scale, oy + y2 * scale,
+          MONITORS.p3.phos.bright, 3.6, .50);
+      });
+      if (work.drawCur.error) { run.error = work.drawCur.error; work.phase = 'idle'; return; }
+      if (work.drawCur.done) {
+        commitPreview();
+        work.phase = 'idle';
+      }
+      continue;
+    }
+    break;
+  }
+}
+function commitPreview() {
+  if (work.rev !== program.rev || !ui.live || run.active) return;
+  clearPlant();
+  copyLayer(liveBase, plantBase);
+  copyLayer(liveGlow, plantGlow);
+  run.str = work.str;
+  run.total = work.str.length;
+  run.placed = work.fit;
+  run.origin = p3Origin();
+  run.scroll = 0;
+  run.last = { symbols: work.str.length, segments: work.fit.drew, length: 0 };
+  run.done = true;
+  run.active = false;
+  run.shown = run.total;
+  run.doneAt = now();
+  run.glowDirty = true;
+  camera.box = run.placed.box;
+}
 
 // Any edit invalidates the drawing on the growth screen: the final string is
 // kept until the program changes, then the screen goes back to EXECUTE.
 function invalidate() {
+  const wasRunning = run.active;
+  program.rev++;
+  cancelWork();
+  run.livePaused = false;
   trace.pin = -1;
   trace.hover = -1;
   trace.win = null;
@@ -641,41 +921,23 @@ function invalidate() {
   run.error = '';
   run.liveLimit = false;
   run.active = false;
-  run.done = false;
-  run.last = null;
-  run.str = '';
-  run.total = 0;
-  run.placed = null;
-  run.scroll = 0;
-  run.wrap = null;
-  clearPlant();
-  camera.box = null;
-  if (ui.live) renderInstant();
-  saveSessionSoon();
-}
-
-// LIVE mode: redraw the current program with no animation and no camera move.
-// It never counts as an execution, so it cannot complete a lesson.
-function renderInstant() {
-  if (run.active) return false;
-  run.liveLimit = false;
-  const ex = expanded();
-  if (ex.big) return false;
-  if (ex.str.length > 20000) { run.liveLimit = true; return false; }
-  const geo = LSYS.turtle(ex.str, program.angle, program.taper);
-  if (!geo.drew) return false;
-  clearPlant();
-  const placed = LSYS.place(geo, p3Origin());
-  for (const s of placed.segs) {
-    drawSegment(plantBase, s, MONITORS.p3.phos.main, 1.7, .95);
-    drawSegment(plantGlow, s, MONITORS.p3.phos.bright, 3.6, .50);
+  if (ui.live && !wasRunning) {
+    // Keep the last committed preview on glass until the new one is ready.
+    requestWork(.1);
+  } else {
+    run.done = false;
+    run.last = null;
+    run.str = '';
+    run.total = 0;
+    run.placed = null;
+    run.drawCur = null;
+    run.scroll = 0;
+    clearPlant();
+    run.glowDirty = false;
+    camera.box = null;
+    requestWork(.1);
   }
-  run.str = ex.str; run.total = ex.str.length;
-  run.placed = placed; run.origin = p3Origin(); run.scroll = 0; run.wrap = null;
-  run.last = { symbols: ex.str.length, segments: geo.drew, length: 0 };
-  run.done = true; run.active = false; run.doneAt = now(); run.glowDirty = true;
-  camera.box = run.placed && run.placed.box;
-  return true;
+  saveSessionSoon();
 }
 
 // One derivation shared by EXECUTE, the P1 readout and TRACE. Every step is
@@ -683,7 +945,9 @@ function renderInstant() {
 // last kept step really is generation ITER; when the string blows the cap the
 // derivation stops early and the run reports TOO BIG.
 const trace = { gen: 0, scroll: 0, hover: -1, pin: -1, win: null };
-let derivCache = { key: '', steps: [], stats: [], complete: false };
+let derivCache = { rev: -1, steps: [], stats: [], complete: false, pending: true };
+
+function derivations() { return derivCache; }
 function traceRule(ch) {
   return ch !== undefined && Object.prototype.hasOwnProperty.call(program.rules, ch);
 }
@@ -695,73 +959,106 @@ function ruleCounts(step) {
   }
   return Object.entries(counts).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
 }
-function derivations() {
-  const key = program.axiom + '|' + JSON.stringify(program.rules) + '|' + program.iter;
-  if (derivCache.key === key) return derivCache;
-  const steps = [String(program.axiom || '').toUpperCase()];
-  for (let i = 0; i < program.iter; i++) {
-    let next;
-    try { next = LSYS.step(steps[steps.length - 1], program.rules, 160000); }
-    catch (e) { break; }
-    steps.push(next);
+function countsToEntries(counts) {
+  return Object.entries(counts).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+}
+function statsFor(gen) {
+  const d = derivations();
+  if (d.stats[gen]) return d.stats[gen];
+  // Pending work is counted in slices; a rejected derivation has no stats.
+  if (d.pending || !d.complete) return [];
+  d.stats[gen] = ruleCounts(d.steps[gen] || '');
+  return d.stats[gen];
+}
+// EXECUTE needs the whole derivation before it can start; the preview builds
+// the same cache one slice at a time in updateWork().
+function derivationsNow() {
+  if (derivCache.rev === program.rev && derivCache.complete && !derivCache.pending &&
+      derivCache.steps.length === program.iter + 1) {
+    cancelWork();
+    return derivCache;
   }
-  const stats = steps.map(ruleCounts);
-  derivCache = { key, steps, stats, complete: steps.length === program.iter + 1 };
+  cancelWork();
+  const steps = [String(program.axiom || '').toUpperCase()];
+  if (steps[0].length > LSYS.CAP) {
+    derivCache = { rev: program.rev, steps, stats: [], complete: false, pending: false };
+    return derivCache;
+  }
+  let complete = program.iter === 0;
+  const stats = [ruleCounts(steps[0])];
+  const pieceCounts = LSYS.buildRuleCounts(program.rules);
+  for (let i = 0; i < program.iter; i++) {
+    const st = LSYS.stepStart(steps[steps.length - 1], program.rules, LSYS.CAP, pieceCounts);
+    while (!LSYS.stepAdvance(st, 65536) && !st.error) {}
+    if (st.error) break;
+    steps.push(st.result);
+    stats.push(countsToEntries(st.counts));
+    if (i === program.iter - 1) complete = true;
+  }
+  derivCache = { rev: program.rev, steps, stats, complete, pending: false };
   if (trace.gen > steps.length - 1) trace.gen = steps.length - 1;
   if (trace.gen < 0) trace.gen = 0;
   trace.win = null;
   return derivCache;
 }
-function expanded() {
-  const d = derivations();
-  return { key: d.key, str: d.complete ? d.steps[d.steps.length - 1] : '', big: !d.complete };
+// Animation pace: STEP is the nominal timing, but drawing advances at most
+// 4,096 symbols per frame, so a very large string takes longer than STEP says.
+function runDuration(len) {
+  if (program.step === 0) return Math.max(.12, Math.ceil(len / 4096) / 60);
+  return clamp(len * program.step / 1000, .25, 12);
 }
 function runSeconds() {
-  const e = expanded();
-  if (e.big) return null;
-  if (program.step === 0) return .12;
-  return clamp(e.str.length * program.step / 1000, .25, 12);
+  const d = derivCache;
+  if (d.rev !== program.rev || d.pending || !d.steps.length) return undefined;
+  if (!d.complete) return null;
+  return runDuration(d.steps[d.steps.length - 1].length);
 }
-
 function execute() {
   initAudio();
   sExecute();
+  cancelWork();
   clearPlant();
   run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
+  run.glowDirty = false;
+  run.drawCur = null;
+  run.shown = 0;
   run.drawnIdx = -1; run.p = 0;
-  run.str = ''; run.total = 0; run.placed = null; run.scroll = 0; run.wrap = null;
+  run.str = ''; run.total = 0; run.placed = null; run.scroll = 0;
   run.origin = p3Origin();
   run.tip = { x: run.origin.x, y: run.origin.y };
   run.top = run.origin.y;
-  run.scroll = 0;
   run.executions++;
-  const ex = expanded();
-  if (ex.big) {
+  const d = derivationsNow();
+  if (!d.complete) {
     run.error = 'TOO BIG';
     run.last = { symbols: 0, segments: 0, length: 0, error: 'TOO BIG' };
     return false;
   }
-  let str = ex.str;
-  const draws = (str.match(/[FG]/g) || []).length;
-  if (!draws) {
+  const str = d.steps[d.steps.length - 1];
+  const b = LSYS.bounds(str, program.angle, program.taper);
+  if (b.error) {
+    run.error = b.error;
+    run.last = { symbols: str.length, segments: 0, length: 0, error: b.error };
+    return false;
+  }
+  if (!b.drew) {
     run.error = 'NOTHING TO DRAW';
     run.last = { symbols: str.length, segments: 0, length: 0, error: 'NOTHING TO DRAW' };
     return false;
   }
-  const geo = LSYS.turtle(str, program.angle, program.taper);
+  const fit = LSYS.fit(b, p3Origin());
   run.str = str;
   run.total = str.length;
-  run.placed = LSYS.place(geo, p3Origin());
-  camera.box = run.placed && run.placed.box;
-  run.dur = clamp(str.length * program.step / 1000, .25, 12);
-  if (program.step === 0) run.dur = .12;
+  run.placed = fit;
+  run.drawCur = LSYS.cursorStart(str, program.angle, program.taper);
+  run.drawPos = 0;
+  run.drawnIdx = -1;
+  camera.box = fit.box;
+  run.dur = runDuration(str.length);
   run.t0 = now();
   run.active = true;
   run.glowDirty = true;
-  run.last = { symbols: str.length, segments: geo.drew, length: run.dur };
-  // The camera performs only once: the intro. It lands on the growth screen
-  // first, lets the string be seen, then pans up and follows the tip. Every
-  // later run grows where the reader is already looking and leaves the view.
+  run.last = { symbols: str.length, segments: fit.drew, length: run.dur };
   const intro = ui.stage === 'intro';
   camera.follow = false;
   run.followAt = 0;
@@ -777,14 +1074,19 @@ function updateRun(dt) {
     const t = now();
     run.p = clamp((t - run.t0) / run.dur, 0, 1);
     const target = run.p * run.total;
-    const segs = run.placed.segs;
-    while (run.drawnIdx + 1 < segs.length && segs[run.drawnIdx + 1].i <= target) {
-      run.drawnIdx++;
-      const s = segs[run.drawnIdx];
-      drawSegment(plantBase, s, MONITORS.p3.phos.main, 1.7, .95);
-      drawSegment(plantGlow, s, MONITORS.p3.phos.bright, 3.6, .50);
-      run.tip.x = s.x2; run.tip.y = s.y2;
-      run.top = Math.min(run.top, s.y1, s.y2);
+    const f = run.placed;
+    const cur = run.drawCur;
+    if (cur && cur.i < target) {
+      const scale = f.scale, ox = f.ox, oy = f.oy;
+      LSYS.cursorAdvance(cur, Math.max(1, Math.min(4096, Math.ceil(target - cur.i))), (x1, y1, x2, y2) => {
+        const ax = ox + x1 * scale, ay = oy + y1 * scale;
+        const bx = ox + x2 * scale, by = oy + y2 * scale;
+        drawSegment(plantBase, ax, ay, bx, by, MONITORS.p3.phos.main, 1.7, .95);
+        drawSegment(plantGlow, ax, ay, bx, by, MONITORS.p3.phos.bright, 3.6, .50);
+        run.tip.x = bx; run.tip.y = by;
+        run.top = Math.min(run.top, ay, by);
+      });
+      run.shown = cur.i;
     }
     if (run.followAt && !camera.follow && t >= run.followAt) {
       camera.follow = true;
@@ -794,8 +1096,9 @@ function updateRun(dt) {
       camera.tip = { x: run.tip.x, y: run.tip.y };
       camera.top = run.top;
     }
-    if (run.p >= 1) {
+    if (run.p >= 1 && run.drawCur && run.drawCur.done) {
       run.active = false; run.done = true; run.doneAt = now();
+      run.shown = run.total;
       run.scroll = 0;
       const framed = camera.follow;
       camera.follow = false;
@@ -1265,7 +1568,9 @@ function drawDust(t, skipMonitors) {
    9. APPS — what each monitor's screen shows.
    --------------------------------------------------------------------------- */
 const screenPower = { p1: 0, p3: 0, p4: 0 };
-const editor = { field: null, caret: 0, scroll: 0, hover: null };
+const editor = { field: null, caret: 0, scroll: 0, ruleScroll: 0, flash: null, hover: null };
+// The alphabet is the real rule limit; the editor shows five rows at a time.
+const RULE_LIMIT = 26;
 
 // One row per parameter: a label, then [ -  value  + ]. Button x positions are
 // derived from valueX/valW so a wider value can never collide with them.
@@ -1277,7 +1582,7 @@ const EDIT_LAYOUT = {
   rulesMax: 5,
   params: [
     { key: 'angle', label: 'ANGLE', x: 2, y: 68, valueX: 66, valW: 34, step: 5, min: -180, max: 180, fmt: v => String(v) },
-    { key: 'iter', label: 'ITER', x: 96, y: 68, valueX: 150, valW: 24, step: 1, min: 0, max: 12, fmt: v => String(v) },
+    { key: 'iter', label: 'ITER', x: 96, y: 68, valueX: 150, valW: 24, step: 1, min: 0, max: 20, fmt: v => String(v) },
     { key: 'step', label: 'STEP', x: 2, y: 77, valueX: 66, valW: 34, step: 1, min: 0, max: 40, fmt: v => v + 'MS' },
     { key: 'glow', label: 'GLOW', x: 96, y: 77, valueX: 150, valW: 24, step: .2, min: 0, max: 5, fmt: v => v.toFixed(1) },
     { key: 'taper', label: 'TAPER', x: 2, y: 86, valueX: 66, valW: 34, step: .05, min: .2, max: 1, fmt: v => v.toFixed(2) }
@@ -1315,6 +1620,37 @@ function paramButtons(prm) {
 }
 
 function ruleList() { return Object.keys(program.rules); }
+function maxRuleScroll() {
+  const n = ruleList().length;
+  const slots = n < RULE_LIMIT ? n + 1 : n;
+  return Math.max(0, slots - EDIT_LAYOUT.rulesMax);
+}
+function focusedRuleIndex() {
+  const keys = ruleList();
+  if (editor.field === 'new') return keys.length;
+  if (editor.field && editor.field.startsWith('rule:')) return keys.indexOf(editor.field.slice(5));
+  return -1;
+}
+function ensureRuleVisible() {
+  const i = focusedRuleIndex();
+  if (i >= 0) {
+    if (i < editor.ruleScroll) editor.ruleScroll = i;
+    else if (i >= editor.ruleScroll + EDIT_LAYOUT.rulesMax) editor.ruleScroll = i - EDIT_LAYOUT.rulesMax + 1;
+  }
+  editor.ruleScroll = clamp(editor.ruleScroll, 0, maxRuleScroll());
+}
+function drawLhs(g, k, x, y, focus, p) {
+  const fl = editor.flash && editor.flash.field === (focus ? 'lhs:' + k : '') && now() < editor.flash.until;
+  if (fl) {
+    g.fillStyle = Math.floor(now() * 14) % 2 ? p.bright : p.main;
+    g.fillRect(x - 1, y - 1, 7, 9);
+    text(g, k, x, y, p.glass, 1);
+  } else {
+    text(g, k, x, y, focus ? p.bright : p.dim, 1);
+  }
+  text(g, '=', x + 6, y, focus ? p.bright : p.dim, 1);
+  if (focus && !fl) drawCaret(g, x, y, p);
+}
 
 function drawArrowScreen(m, dir, t) {
   const g = beginScreen(m), p = m.phos, w = m.screen.w, h = m.screen.h;
@@ -1364,7 +1700,9 @@ function drawP1(t) {
   const secs = runSeconds();
   const head = run.error ? run.error
     : run.liveLimit ? 'LIVE LIMIT'
-    : (secs === null ? 'BIG' : 'RUN ' + secs.toFixed(1) + 'S');
+    : secs === undefined ? 'READY'
+    : secs === null ? 'BIG'
+    : 'RUN ' + secs.toFixed(1) + 'S';
   text(g, head, 172, 3, (run.error || run.liveLimit) ? p.bright : p.dim, 1, 'right');
 
   // axiom
@@ -1373,22 +1711,33 @@ function drawP1(t) {
   drawFieldText(g, program.axiom, EDIT_LAYOUT.axiom.valueX, 13, EDIT_LAYOUT.axiom.cols, axFocus, p);
   g.fillStyle = p.dim; g.fillRect(4, 22, 168, 1);
 
-  // rules
+  // rules: five visible rows, up to the whole alphabet
   const keys = ruleList();
-  for (let i = 0; i < EDIT_LAYOUT.rulesMax; i++) {
-    const y = EDIT_LAYOUT.ruleY(i);
+  for (let r = 0; r < EDIT_LAYOUT.rulesMax; r++) {
+    const i = editor.ruleScroll + r;
+    const y = EDIT_LAYOUT.ruleY(r);
     const k = keys[i];
     if (k) {
+      const lhsFocus = editor.field === 'lhs:' + k;
       const focus = editor.field === 'rule:' + k;
-      text(g, k + '=', 4, y, focus ? p.bright : p.dim, 1);
+      drawLhs(g, k, 4, y, lhsFocus, p);
       drawFieldText(g, program.rules[k], EDIT_LAYOUT.ruleValueX, y, EDIT_LAYOUT.ruleCols, focus, p);
-    } else if (i === keys.length) {
+    } else if (i === keys.length && keys.length < RULE_LIMIT) {
       // the empty slot
       const focus = editor.field === 'new';
       text(g, '?=', 4, y, focus ? p.bright : p.dim, 1);
       if (focus) drawCaret(g, 4, y, p);
       text(g, focus ? 'TYPE A-Z' : 'NEW', 24, y, p.dim, 1);
     }
+  }
+  const maxRs = maxRuleScroll();
+  if (maxRs > 0) {
+    const trackY = EDIT_LAYOUT.ruleY(0), trackH = (EDIT_LAYOUT.rulesMax - 1) * 8;
+    const span = EDIT_LAYOUT.rulesMax / (maxRs + EDIT_LAYOUT.rulesMax);
+    const thumbH = Math.max(6, Math.round(trackH * span));
+    const thumbY = trackY + Math.round((trackH - thumbH) * (editor.ruleScroll / maxRs));
+    g.fillStyle = p.dim; g.fillRect(174, trackY, 1, trackH);
+    g.fillStyle = p.main; g.fillRect(173, thumbY, 3, thumbH);
   }
 
   // key legend in the dead space, only when no rules yet fill it
@@ -1441,25 +1790,26 @@ function drawStepBox(g, x, y, label, p, hot) {
 // ---- P3: the growth screen -------------------------------------------------
 const P3_COLS = 30, P3_ROWS = 10;
 
-function wrappedRun() {
-  if (run.wrap && run.wrap.str === run.str) return run.wrap.lines;
-  const lines = [];
-  for (let i = 0; i < run.str.length; i += P3_COLS) lines.push(run.str.slice(i, i + P3_COLS));
-  run.wrap = { str: run.str, lines };
-  return lines;
+// Only the visible rows are ever sliced: a million-symbol result is 33,000
+// lines, and materialising all of them on every edit is pure waste.
+function p3LineCount() {
+  return Math.ceil(run.str.length / P3_COLS);
+}
+function p3Line(idx) {
+  return run.str.slice(idx * P3_COLS, idx * P3_COLS + P3_COLS);
 }
 function p3MaxScroll() {
-  return Math.max(0, wrappedRun().length - P3_ROWS);
+  return Math.max(0, p3LineCount() - P3_ROWS);
 }
 function drawP3String(g, p, w, h, cursor) {
-  const lines = wrappedRun();
-  const max = Math.max(0, lines.length - P3_ROWS);
+  const count = p3LineCount();
+  const max = Math.max(0, count - P3_ROWS);
   run.scroll = clamp(run.scroll, 0, max);
   for (let r = 0; r < P3_ROWS; r++) {
     const y = 17 + r * 9;
     const idx = run.scroll + r;
-    if (idx >= lines.length) break;
-    text(g, lines[idx], 4, y, p.main, 1);
+    if (idx >= count) break;
+    text(g, p3Line(idx), 4, y, p.main, 1);
     if (cursor !== null) {
       const pos = Math.floor(cursor);
       const line = Math.floor(pos / P3_COLS), col = pos % P3_COLS;
@@ -1476,7 +1826,7 @@ function drawP3String(g, p, w, h, cursor) {
     const trackY = 17, trackH = 88, trackX = w - 5;
     g.fillStyle = p.dim;
     g.fillRect(trackX, trackY, 1, trackH);
-    const span = P3_ROWS / lines.length;
+    const span = P3_ROWS / count;
     const thumbH = Math.max(6, Math.round(trackH * span));
     const thumbY = trackY + Math.round((trackH - thumbH) * (run.scroll / max));
     g.fillStyle = p.main;
@@ -1495,20 +1845,22 @@ function drawP3(t) {
   const w = m.screen.w, h = m.screen.h;
   g.fillStyle = 'rgba(90,55,10,.20)'; g.fillRect(0, 0, w, 12);
   const done = run.done && run.str && run.last && !run.last.error;
+  const previewing = ui.live && (work.phase === 'count' || work.phase === 'rules' || work.phase === 'derive' || work.phase === 'preview' || work.phase === 'draw');
   text(g, 'RESULT', 4, 3, p.main, 1);
-  text(g, done ? 'DONE' : (run.str ? run.str.length + ' SYM' : 'ITER ' + program.iter), w - 4, 3, p.dim, 1, 'right');
+  text(g, previewing ? (work.phase === 'count' || work.phase === 'rules' ? 'PREPARING' : work.phase === 'derive' ? 'DERIVING' : 'LIVE') : done ? 'DONE' : (run.str ? run.str.length + ' SYM' : 'ITER ' + program.iter),
+    w - 4, 3, p.dim, 1, 'right');
 
   if (run.active) {
-    const pos = run.p * run.total;
+    const pos = run.shown || 0;
     const line = Math.floor(pos / P3_COLS);
-    const max = Math.max(0, wrappedRun().length - P3_ROWS);
+    const max = Math.max(0, p3LineCount() - P3_ROWS);
     run.scroll = clamp(line - 4, 0, max);
     drawP3String(g, p, w, h, pos);
     const barW = w - 24;
     g.strokeStyle = p.dim;
     g.strokeRect(12.5, h - 14.5, barW, 5);
     g.fillStyle = p.main;
-    g.fillRect(14, h - 13, Math.round((barW - 3) * run.p), 2);
+    g.fillRect(14, h - 13, Math.round((barW - 3) * (run.total ? pos / run.total : 0)), 2);
     endScreen();
     return;
   }
@@ -1538,10 +1890,11 @@ const TRACE = { cols: 28, rowsSk: 3, rowsNext: 4, pitch: 6, line: 8, skY: 24, di
 
 function traceSlice() {
   const d = derivations();
-  const gen = clamp(trace.gen, 0, d.steps.length - 1);
+  const maxGen = Math.max(0, d.steps.length - 1);
+  const gen = clamp(trace.gen, 0, maxGen);
   trace.gen = gen;
-  const cur = d.steps[gen];
-  return { d, gen, cur, maxGen: d.steps.length - 1 };
+  const cur = d.steps[gen] || '';
+  return { d, gen, cur, maxGen, pending: d.pending, complete: d.complete };
 }
 
 function traceWindow() {
@@ -1549,7 +1902,7 @@ function traceWindow() {
   const next = d.steps[gen + 1];
   const vis = TRACE.cols * TRACE.rowsSk;
   const scroll = trace.scroll;
-  const key = d.key + '|' + gen + '|' + scroll;
+  const key = d.rev + '|' + gen + '|' + scroll + '|' + d.pending + '|' + d.steps.length;
   if (trace.win && trace.win.key === key) return trace.win;
   let out = '';
   const spans = [];
@@ -1593,7 +1946,7 @@ function drawP4(t) {
   // length and the rule symbols this generation contains
   const lenLabel = 'S' + gen + ' (' + cur.length + ')';
   text(g, lenLabel, 4, 14, p.dim, 1);
-  const stats = d.stats[gen] || [];
+  const stats = statsFor(gen);
   let counts = '';
   for (const [ch, n] of stats) {
     const attempt = counts ? counts + ' ' + ch + ':' + n : ch + ':' + n;
@@ -1671,6 +2024,8 @@ function drawP4(t) {
         text(g, win.out.slice(abs0, abs1), 4, y, p.main, 1);
       }
     }
+  } else if (d.pending) {
+    text(g, 'BUILDING...', 4, TRACE.nextY, p.bright, 1);
   } else {
     text(g, d.complete ? 'FINAL STRING' : 'TOO BIG TO FINISH', 4, TRACE.nextY, p.bright, 1);
     text(g, d.complete ? 'EXECUTE DRAWS IT' : 'LOWER ITER OR SIMPLIFY', 4, TRACE.nextY + TRACE.line + 3, p.dim, 1);
@@ -1872,7 +2227,7 @@ function startLesson(i, opts) {
   const l = LESSONS[i];
   loadProgram(l.preset);
   run.done = false; run.active = false; run.str = ''; run.last = null; run.error = '';
-  run.placed = null; run.scroll = 0; run.wrap = null;
+  run.placed = null; run.scroll = 0;
   clearPlant();
   ui.execBase = run.executions;
   ui.stage = 'play';
@@ -1920,6 +2275,8 @@ function openFreeCard() {
     '#dfe9ff', [{ label: 'HIDE', fn: null }]);
 }
 function startFree() {
+  cancelWork();
+  requestWork(.1);
   ui.lesson = LESSONS.length;
   ui.stage = 'free';
   ui.appsLive = true;
@@ -1966,8 +2323,10 @@ function restoreSession() {
   ui.appsLive = true;
   ui.live = !!d.live;
   ui.execBase = run.executions;
+  program.rev = (program.rev || 0) + 1;
   camera.overview();
-  if (ui.live) renderInstant();
+  requestWork(.1);
+  if (ui.live) beginLive();
   return true;
 }
 
@@ -2203,11 +2562,12 @@ function hitP1(local) {
   if (lodActive()) return null;
   if (local.y >= 12 && local.y < 21) return 'axiom';
   const keys = ruleList();
-  for (let i = 0; i < EDIT_LAYOUT.rulesMax; i++) {
-    const y = EDIT_LAYOUT.ruleY(i);
+  for (let r = 0; r < EDIT_LAYOUT.rulesMax; r++) {
+    const i = editor.ruleScroll + r;
+    const y = EDIT_LAYOUT.ruleY(r);
     if (local.y >= y - 1 && local.y < y + 7) {
-      if (i < keys.length) return 'rule:' + keys[i];
-      if (i === keys.length) return 'new';
+      if (i < keys.length) return local.x < 19 ? 'lhs:' + keys[i] : 'rule:' + keys[i];
+      if (i === keys.length && keys.length < RULE_LIMIT) return 'new';
     }
   }
   for (const prm of EDIT_LAYOUT.params) {
@@ -2328,7 +2688,8 @@ function handleP1(local) {
     ui.live = !ui.live;
     run.liveLimit = false;
     sClick();
-    if (ui.live) renderInstant();
+    if (ui.live) beginLive();
+    else { cancelWork(); if (!run.active) requestWork(.1); }
     saveSessionSoon();
     return;
   }
@@ -2341,8 +2702,20 @@ function handleP1(local) {
     sClick(); return;
   }
   if (hit === 'new') {
+    if (ruleList().length >= RULE_LIMIT) return;
     editor.field = 'new';
     editor.scroll = 0;
+    ensureRuleVisible();
+    sClick(); return;
+  }
+  if (hit.startsWith('lhs:')) {
+    const k = hit.slice(4);
+    if (program.rules[k] === undefined) return;
+    editor.field = 'lhs:' + k;
+    editor.caret = 0;
+    editor.scroll = 0;
+    editor.flash = null;
+    ensureRuleVisible();
     sClick(); return;
   }
   if (hit.startsWith('rule:')) {
@@ -2353,6 +2726,7 @@ function handleP1(local) {
     editor.scroll = base;
     editor.caret = clamp(base + Math.round((local.x - EDIT_LAYOUT.ruleValueX) / 6), 0, program.rules[k].length);
     syncEditorScroll(program.rules[k], EDIT_LAYOUT.ruleCols);
+    ensureRuleVisible();
     sClick(); return;
   }
   const dir = hit.slice(-1), key = hit.slice(0, -1);
@@ -2379,7 +2753,19 @@ function editorKey(ev) {
   }
   if (ev.key === 'Enter') { execute(); return true; }
   if (ev.key === 'Escape') { e.field = null; return true; }
-  if (ev.key === 'Tab') { cycleField(ev.shiftKey ? -1 : 1); return true; }
+  if (ev.key === 'Tab') {
+    if (e.field.startsWith('lhs:')) {
+      const k = e.field.slice(4);
+      e.field = 'rule:' + k;
+      e.caret = ev.shiftKey ? program.rules[k].length : 0;
+      syncEditorScroll(program.rules[k], fieldCols(e.field));
+      if (ev.shiftKey) cycleField(-1);
+      ensureRuleVisible();
+      return true;
+    }
+    cycleField(ev.shiftKey ? -1 : 1);
+    return true;
+  }
 
   if (e.field === 'new') {
     if (ev.key.length === 1 && /^[A-Za-z]$/.test(ev.key)) {
@@ -2389,7 +2775,8 @@ function editorKey(ev) {
         e.caret = program.rules[k].length;
         e.scroll = 0;
         syncEditorScroll(program.rules[k], EDIT_LAYOUT.ruleCols);
-      } else if (ruleList().length < EDIT_LAYOUT.rulesMax) {
+        ensureRuleVisible();
+      } else if (ruleList().length < RULE_LIMIT) {
         program.rules[k] = '';
         e.field = 'rule:' + k;
         e.caret = 0;
@@ -2399,6 +2786,25 @@ function editorKey(ev) {
       return true;
     }
     if (ev.key === 'Backspace') { e.field = null; return true; }
+    return true;
+  }
+
+  if (e.field.startsWith('lhs:')) {
+    const key = e.field.slice(4);
+    if (ev.key === 'Backspace' || ev.key === 'Delete') return true;
+    if (ev.key === 'ArrowRight') { e.field = 'rule:' + key; e.caret = 0; return true; }
+    if (ev.key === 'ArrowLeft') return true;
+    if (ev.key.length === 1 && /^[A-Za-z]$/.test(ev.key)) {
+      const nk = ev.key.toUpperCase();
+      if (nk === key) return true;
+      if (program.rules[nk] !== undefined) {
+        e.flash = { field: 'lhs:' + key, until: now() + .5 };
+        return true;
+      }
+      renameRule(key, nk);
+      e.field = 'lhs:' + nk;
+      return true;
+    }
     return true;
   }
 
@@ -2415,7 +2821,7 @@ function editorKey(ev) {
       delete program.rules[key];
       e.field = null;
       e.scroll = 0;
-      derivCache.key = '';
+      e.ruleScroll = clamp(e.ruleScroll, 0, maxRuleScroll());
       invalidate();
     }
     return true;
@@ -2424,11 +2830,14 @@ function editorKey(ev) {
     if (e.caret < value.length) setValue(isAxiom, key, value.slice(0, e.caret) + value.slice(e.caret + 1));
     return true;
   }
-  if (ev.key === 'ArrowLeft') { e.caret = Math.max(0, e.caret - 1); return true; }
+  if (ev.key === 'ArrowLeft') {
+    if (!isAxiom && e.caret === 0) { e.field = 'lhs:' + key; e.caret = 0; return true; }
+    e.caret = Math.max(0, e.caret - 1); return true;
+  }
   if (ev.key === 'ArrowRight') { e.caret = Math.min(value.length, e.caret + 1); return true; }
   if (ev.key === 'Home') { e.caret = 0; return true; }
   if (ev.key === 'End') { e.caret = value.length; return true; }
-  if (ev.key.length === 1 && ALLOWED.test(ev.key) && value.length < 40) {
+  if (ev.key.length === 1 && ALLOWED.test(ev.key)) {
     const ch = ev.key.toUpperCase();
     setValue(isAxiom, key, value.slice(0, e.caret) + ch + value.slice(e.caret));
     e.caret++;
@@ -2439,18 +2848,29 @@ function editorKey(ev) {
 function setValue(isAxiom, key, v) {
   if (isAxiom) program.axiom = v;
   else program.rules[key] = v;
-  derivCache.key = '';
+  invalidate();
+}
+function renameRule(oldKey, newKey) {
+  if (oldKey === newKey || program.rules[oldKey] === undefined || program.rules[newKey] !== undefined) return;
+  const entries = Object.entries(program.rules);
+  const i = entries.findIndex(([k]) => k === oldKey);
+  if (i < 0) return;
+  entries[i] = [newKey, entries[i][1]];
+  program.rules = Object.fromEntries(entries);
   invalidate();
 }
 function cycleField(dir) {
-  const fields = ['axiom', ...ruleList().map(k => 'rule:' + k)];
+  const keys = ruleList();
+  const fields = ['axiom', ...keys.map(k => 'rule:' + k)];
+  if (keys.length < RULE_LIMIT) fields.push('new');
   const cur = fields.indexOf(editor.field);
   const next = fields[(cur + dir + fields.length) % fields.length];
   editor.field = next;
   editor.scroll = 0;
-  const v = next === 'axiom' ? program.axiom : program.rules[next.slice(5)];
+  const v = next === 'axiom' ? program.axiom : next === 'new' ? '' : program.rules[next.slice(5)];
   editor.caret = dir > 0 ? 0 : v.length;
   syncEditorScroll(v, fieldCols(next));
+  ensureRuleVisible();
 }
 
 /* ---- global input wiring ------------------------------------------------- */
@@ -2496,6 +2916,13 @@ canvasEl.addEventListener('wheel', ev => {
   const p = toCanvas(ev);
   if (!ui.card) {
     const world = camera.toWorld(p.x, p.y);
+    if (screenHit(MONITORS.p1, world) && !lodActive() && ui.appsLive && maxRuleScroll() > 0) {
+      const lm = screenLocal(MONITORS.p1, world);
+      if (lm.y >= EDIT_LAYOUT.ruleY(0) - 1 && lm.y < EDIT_LAYOUT.ruleY(EDIT_LAYOUT.rulesMax - 1) + 7) {
+        editor.ruleScroll = clamp(editor.ruleScroll + (ev.deltaY < 0 ? -1 : 1), 0, maxRuleScroll());
+        return;
+      }
+    }
     if (screenHit(MONITORS.p3, world) && !lodActive() && run.done && run.str) {
       run.scroll = clamp(run.scroll + (ev.deltaY < 0 ? -2 : 2), 0, p3MaxScroll());
       return;
@@ -2588,12 +3015,16 @@ function beginIntro() {
 }
 
 function resetRun() {
+  cancelWork();
+  run.livePaused = true;
   run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
   run.last = null; run.str = ''; run.total = 0; run.placed = null;
-  run.scroll = 0; run.wrap = null;
+  run.drawCur = null; run.scroll = 0;
   clearPlant();
+  run.glowDirty = false;
   camera.box = null;
   camera.overview();
+  requestWork(.1);
   saveSessionSoon();
   sThunk();
 }
@@ -2607,12 +3038,13 @@ function updatePower(dt) {
 
 let lastT = now();
 let prevCamX = NaN, prevCamY = NaN, prevCamZ = NaN;
-function frame() {
+function frameBody() {
   const t = now();
   const dt = Math.min(.05, t - lastT);
   lastT = t;
   camera.update(dt);
   updateRun(dt);
+  updateWork();
   updatePower(dt);
   const camStill = camera.x === prevCamX && camera.y === prevCamY && camera.zoom === prevCamZ;
   prevCamX = camera.x; prevCamY = camera.y; prevCamZ = camera.zoom;
@@ -2687,10 +3119,15 @@ function frame() {
   drawHUD(t);
   drawCard(t);
   drawCursor();
-  requestAnimationFrame(frame);
 }
 
-window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram,
+// A draw error must not stop the clock: the next frame is always scheduled.
+function frame() {
+  try { frameBody(); } finally { requestAnimationFrame(frame); }
+}
+
+window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram, cycleField, work, WORK_MS, beginLive,
+  get derivCache() { return derivCache; },
   clickWorld(wx, wy) {
     const c = document.getElementById('game');
     const r = c.getBoundingClientRect();
