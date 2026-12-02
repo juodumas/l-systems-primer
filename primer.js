@@ -445,8 +445,9 @@ const LSYS = (() => {
 
   // Resumable parallel rewrite. One generation is built from bounded chunks,
   // so a million-symbol step can be spread across frames.
-  function stepStart(s, rules, cap) {
-    return { s: String(s), rules, limit: cap || CAP, i: 0, out: [], buf: '', len: 0, done: false, error: '', result: '' };
+  function stepStart(s, rules, cap, pieceCounts) {
+    return { s: String(s), rules, pieceCounts: pieceCounts || null, limit: cap || CAP,
+      i: 0, out: [], buf: '', len: 0, counts: Object.create(null), done: false, error: '', result: '' };
   }
   function stepAdvance(st, budget) {
     if (st.done) return true;
@@ -457,6 +458,10 @@ const LSYS = (() => {
       if (st.len + piece.length > st.limit) { st.error = 'TOO BIG'; st.done = true; return true; }
       st.buf += piece;
       st.len += piece.length;
+      // Count the replacement's rule-bearing symbols from the per-rule table:
+      // O(1) per input symbol, no matter how long the replacement is.
+      const pc = st.pieceCounts && st.pieceCounts[st.s[st.i]];
+      if (pc) for (const k in pc) st.counts[k] = (st.counts[k] || 0) + pc[k];
       if (st.buf.length >= 65536) { st.out.push(st.buf); st.buf = ''; }
       st.i++;
     }
@@ -466,6 +471,20 @@ const LSYS = (() => {
       st.done = true;
     }
     return st.done;
+  }
+
+  function buildRuleCounts(rules) {
+    const out = Object.create(null);
+    for (const key in rules) {
+      const c = Object.create(null);
+      const r = rules[key];
+      for (let i = 0; i < r.length; i++) {
+        const ch = r[i];
+        if (Object.prototype.hasOwnProperty.call(rules, ch)) c[ch] = (c[ch] || 0) + 1;
+      }
+      out[key] = c;
+    }
+    return out;
   }
 
   // Turtle cursor. One pass finds bounds and the F/G count; a second pass with
@@ -526,7 +545,7 @@ const LSYS = (() => {
     return c;
   }
 
-  return { stepStart, stepAdvance, cursorStart, cursorAdvance, bounds, fit, CAP, STACK };
+  return { stepStart, stepAdvance, buildRuleCounts, cursorStart, cursorAdvance, bounds, fit, CAP, STACK };
 })();
 
 /* ---------------------------------------------------------------------------
@@ -628,7 +647,9 @@ function copyLayer(from, to) {
   const g = to.g;
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, to.c.width, to.c.height);
+  // `copy` replaces the destination in one pass; clearRect + drawImage is two
+  // full-layer touches, and this runs on the frame that commits a preview.
+  g.globalCompositeOperation = 'copy';
   g.drawImage(from.c, 0, 0);
   g.restore();
 }
@@ -663,8 +684,8 @@ function fadeGlow(dt) {
 const run = {
   active: false, done: false, error: '', liveLimit: false,
   str: '', total: 0, t0: 0, dur: 1, p: 0,
-  placed: null, cur: null, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
-  executions: 0, doneAt: 0, glowDirty: false,
+  placed: null, cur: null, shown: 0, tip: { x: p3Origin().x, y: p3Origin().y }, top: p3Origin().y,
+  executions: 0, doneAt: 0, glowDirty: false, livePaused: false,
   origin: { x: 0, y: 0 }, scroll: 0,
   last: null
 };
@@ -681,6 +702,14 @@ const work = {
 function cancelWork() {
   work.phase = 'idle';
   work.step = null; work.cursor = null; work.drawCur = null;
+  // The cache owns any strings still needed for TRACE; releasing these drops
+  // abandoned derivations instead of keeping them alive with the job object.
+  work.steps = [];
+  work.str = '';
+  work.stats = [];
+  work.count = null;
+  work.pieceCounts = null;
+  work.pieceState = null;
   work.startAt = 0;
 }
 function requestWork(delay) {
@@ -688,16 +717,22 @@ function requestWork(delay) {
   work.rev = program.rev;
   work.steps = [String(program.axiom || '').toUpperCase()];
   work.gen = 0;
-  work.complete = program.iter === 0;
-  work.error = '';
+  work.error = work.steps[0].length > LSYS.CAP ? 'TOO BIG' : '';
+  work.complete = program.iter === 0 && !work.error;
   work.cursor = null; work.fit = null; work.drawCur = null; work.str = '';
   work.startAt = now() + (delay === undefined ? .1 : delay);
   work.phase = 'wait';
-  derivCache = { rev: work.rev, steps: work.steps, stats: [], complete: work.complete, pending: true };
+  work.stats = [null];
+  work.count = null;
+  work.pieceCounts = null;
+  work.pieceState = null;
+  derivCache = { rev: work.rev, steps: work.steps, stats: work.stats, complete: work.complete, pending: true };
   if (trace.gen > 0) trace.gen = 0;
   trace.win = null;
 }
 function beginLive() {
+  if (run.active) { cancelWork(); return false; }
+  run.livePaused = false;
   if (derivCache.rev === program.rev && derivCache.complete && !derivCache.pending) {
     cancelWork();
     work.rev = program.rev;
@@ -716,13 +751,14 @@ function finalWorkString() {
   return work.steps.length ? work.steps[work.steps.length - 1] : '';
 }
 function finishDerivation() {
+  work.step = null;              // drop any half-built generation
   derivCache.complete = work.complete;
   derivCache.pending = false;
   derivCache.rev = work.rev;
   if (work.error && ui.live) run.liveLimit = true;
   if (trace.gen > work.steps.length - 1) trace.gen = Math.max(0, work.steps.length - 1);
   trace.win = null;
-  if (ui.live && work.complete) {
+  if (ui.live && work.complete && !run.livePaused) {
     work.phase = 'preview';
     work.cursor = null; work.fit = null; work.drawCur = null;
   } else {
@@ -734,16 +770,72 @@ function updateWork() {
   if (work.rev !== program.rev) { cancelWork(); return; }
   if (work.phase === 'wait') {
     if (now() < work.startAt) return;
-    work.phase = work.complete ? (ui.live ? 'preview' : 'idle') : 'derive';
-    if (work.phase === 'idle') { derivCache.pending = false; return; }
+    if (work.error) { finishDerivation(); return; }
+    if (work.complete && work.stats[0] !== null) {
+      derivCache.complete = true;
+      derivCache.pending = false;
+      derivCache.rev = work.rev;
+    }
+    work.phase = work.stats[0] === null ? 'count' : (work.complete ? ((ui.live && !run.livePaused) ? 'preview' : 'idle') : 'derive');
+    if (work.phase === 'idle') return;
     if (work.phase === 'preview') { work.cursor = null; work.fit = null; work.drawCur = null; }
+  }
+  if (work.phase === 'count') {
+    if (!work.count) work.count = { counts: Object.create(null), i: 0 };
+    const st = work.count;
+    const str = work.steps[0];
+    const end = Math.min(str.length, st.i + 65536);
+    for (; st.i < end; st.i++) {
+      const c = str[st.i];
+      if (Object.prototype.hasOwnProperty.call(program.rules, c)) st.counts[c] = (st.counts[c] || 0) + 1;
+    }
+    if (st.i >= str.length) {
+      work.stats[0] = countsToEntries(st.counts);
+      work.count = null;
+      if (work.complete) {
+        derivCache.complete = true;
+        derivCache.pending = false;
+        derivCache.rev = work.rev;
+      }
+      work.phase = work.complete ? ((ui.live && !run.livePaused) ? 'preview' : 'idle') : 'rules';
+      if (work.phase === 'preview') { work.cursor = null; work.fit = null; work.drawCur = null; }
+      if (work.phase === 'idle') return;
+    }
+    return;
+  }
+  if (work.phase === 'rules') {
+    if (!work.pieceState) {
+      work.pieceState = { keys: Object.keys(program.rules), ri: 0, ci: 0, out: Object.create(null) };
+    }
+    const st = work.pieceState;
+    let budget = 20000;
+    while (st.ri < st.keys.length && budget > 0) {
+      const key = st.keys[st.ri];
+      const body = program.rules[key];
+      const out = st.out[key] || (st.out[key] = Object.create(null));
+      const from = st.ci;
+      const take = Math.min(body.length - from, budget);
+      for (let i = from; i < from + take; i++) {
+        const ch = body[i];
+        if (Object.prototype.hasOwnProperty.call(program.rules, ch)) out[ch] = (out[ch] || 0) + 1;
+      }
+      budget -= take;
+      st.ci += take;
+      if (st.ci >= body.length) { st.ri++; st.ci = 0; }
+    }
+    if (st.ri >= st.keys.length) {
+      work.pieceCounts = st.out;
+      work.pieceState = null;
+      work.phase = 'derive';
+    }
+    return;
   }
   const end = performance.now() + WORK_MS;
   while (performance.now() < end) {
     if (work.rev !== program.rev) { cancelWork(); return; }
     if (work.phase === 'derive') {
-      if (!work.step) work.step = LSYS.stepStart(work.steps[work.steps.length - 1], program.rules, LSYS.CAP);
-      LSYS.stepAdvance(work.step, 8192);
+      if (!work.step) work.step = LSYS.stepStart(work.steps[work.steps.length - 1], program.rules, LSYS.CAP, work.pieceCounts);
+      LSYS.stepAdvance(work.step, 2048);
       if (work.step.done) {
         if (work.step.error) {
           work.error = work.step.error;
@@ -752,6 +844,7 @@ function updateWork() {
           return;
         }
         work.steps.push(work.step.result);
+        work.stats.push(countsToEntries(work.step.counts));
         work.gen++;
         work.step = null;
         if (work.gen >= program.iter) { work.complete = true; finishDerivation(); return; }
@@ -764,7 +857,7 @@ function updateWork() {
         work.cursor = LSYS.cursorStart(str, program.angle, program.taper);
         work.str = str;
       }
-      LSYS.cursorAdvance(work.cursor, 8192, null);
+      LSYS.cursorAdvance(work.cursor, 2048, null);
       if (work.cursor.done) {
         if (work.cursor.error) { run.error = work.cursor.error; work.phase = 'idle'; return; }
         if (!work.cursor.drew) { run.error = 'NOTHING TO DRAW'; work.phase = 'idle'; return; }
@@ -779,7 +872,7 @@ function updateWork() {
     if (work.phase === 'draw') {
       const f = work.fit;
       const scale = f.scale, ox = f.ox, oy = f.oy;
-      LSYS.cursorAdvance(work.drawCur, 4096, (x1, y1, x2, y2) => {
+      LSYS.cursorAdvance(work.drawCur, 256, (x1, y1, x2, y2) => {
         drawSegment(liveBase, ox + x1 * scale, oy + y1 * scale, ox + x2 * scale, oy + y2 * scale,
           MONITORS.p3.phos.main, 1.7, .95);
         drawSegment(liveGlow, ox + x1 * scale, oy + y1 * scale, ox + x2 * scale, oy + y2 * scale,
@@ -796,7 +889,7 @@ function updateWork() {
   }
 }
 function commitPreview() {
-  if (work.rev !== program.rev) return;
+  if (work.rev !== program.rev || !ui.live || run.active) return;
   clearPlant();
   copyLayer(liveBase, plantBase);
   copyLayer(liveGlow, plantGlow);
@@ -808,6 +901,7 @@ function commitPreview() {
   run.last = { symbols: work.str.length, segments: work.fit.drew, length: 0 };
   run.done = true;
   run.active = false;
+  run.shown = run.total;
   run.doneAt = now();
   run.glowDirty = true;
   camera.box = run.placed.box;
@@ -816,8 +910,10 @@ function commitPreview() {
 // Any edit invalidates the drawing on the growth screen: the final string is
 // kept until the program changes, then the screen goes back to EXECUTE.
 function invalidate() {
+  const wasRunning = run.active;
   program.rev++;
   cancelWork();
+  run.livePaused = false;
   trace.pin = -1;
   trace.hover = -1;
   trace.win = null;
@@ -825,16 +921,22 @@ function invalidate() {
   run.error = '';
   run.liveLimit = false;
   run.active = false;
-  run.done = false;
-  run.last = null;
-  run.str = '';
-  run.total = 0;
-  run.placed = null;
-  run.cur = null;
-  run.scroll = 0;
-  clearPlant();
-  camera.box = null;
-  requestWork(.1);
+  if (ui.live && !wasRunning) {
+    // Keep the last committed preview on glass until the new one is ready.
+    requestWork(.1);
+  } else {
+    run.done = false;
+    run.last = null;
+    run.str = '';
+    run.total = 0;
+    run.placed = null;
+    run.drawCur = null;
+    run.scroll = 0;
+    clearPlant();
+    run.glowDirty = false;
+    camera.box = null;
+    requestWork(.1);
+  }
   saveSessionSoon();
 }
 
@@ -857,39 +959,59 @@ function ruleCounts(step) {
   }
   return Object.entries(counts).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
 }
+function countsToEntries(counts) {
+  return Object.entries(counts).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+}
 function statsFor(gen) {
   const d = derivations();
   if (d.stats[gen]) return d.stats[gen];
-  const s = ruleCounts(d.steps[gen] || '');
-  d.stats[gen] = s;
-  return s;
+  // Pending work is counted in slices; a rejected derivation has no stats.
+  if (d.pending || !d.complete) return [];
+  d.stats[gen] = ruleCounts(d.steps[gen] || '');
+  return d.stats[gen];
 }
 // EXECUTE needs the whole derivation before it can start; the preview builds
 // the same cache one slice at a time in updateWork().
 function derivationsNow() {
+  if (derivCache.rev === program.rev && derivCache.complete && !derivCache.pending &&
+      derivCache.steps.length === program.iter + 1) {
+    cancelWork();
+    return derivCache;
+  }
   cancelWork();
   const steps = [String(program.axiom || '').toUpperCase()];
+  if (steps[0].length > LSYS.CAP) {
+    derivCache = { rev: program.rev, steps, stats: [], complete: false, pending: false };
+    return derivCache;
+  }
   let complete = program.iter === 0;
+  const stats = [ruleCounts(steps[0])];
+  const pieceCounts = LSYS.buildRuleCounts(program.rules);
   for (let i = 0; i < program.iter; i++) {
-    const st = LSYS.stepStart(steps[steps.length - 1], program.rules, LSYS.CAP);
+    const st = LSYS.stepStart(steps[steps.length - 1], program.rules, LSYS.CAP, pieceCounts);
     while (!LSYS.stepAdvance(st, 65536) && !st.error) {}
     if (st.error) break;
     steps.push(st.result);
+    stats.push(countsToEntries(st.counts));
     if (i === program.iter - 1) complete = true;
   }
-  derivCache = { rev: program.rev, steps, stats: [], complete, pending: false };
+  derivCache = { rev: program.rev, steps, stats, complete, pending: false };
   if (trace.gen > steps.length - 1) trace.gen = steps.length - 1;
   if (trace.gen < 0) trace.gen = 0;
   trace.win = null;
   return derivCache;
 }
+// Animation pace: STEP is the nominal timing, but drawing advances at most
+// 4,096 symbols per frame, so a very large string takes longer than STEP says.
+function runDuration(len) {
+  if (program.step === 0) return Math.max(.12, Math.ceil(len / 4096) / 60);
+  return clamp(len * program.step / 1000, .25, 12);
+}
 function runSeconds() {
   const d = derivCache;
   if (d.rev !== program.rev || d.pending || !d.steps.length) return undefined;
   if (!d.complete) return null;
-  const len = d.steps[d.steps.length - 1].length;
-  if (program.step === 0) return .12;
-  return clamp(len * program.step / 1000, .25, 12);
+  return runDuration(d.steps[d.steps.length - 1].length);
 }
 function execute() {
   initAudio();
@@ -897,6 +1019,9 @@ function execute() {
   cancelWork();
   clearPlant();
   run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
+  run.glowDirty = false;
+  run.drawCur = null;
+  run.shown = 0;
   run.drawnIdx = -1; run.p = 0;
   run.str = ''; run.total = 0; run.placed = null; run.scroll = 0;
   run.origin = p3Origin();
@@ -929,8 +1054,7 @@ function execute() {
   run.drawPos = 0;
   run.drawnIdx = -1;
   camera.box = fit.box;
-  run.dur = clamp(str.length * program.step / 1000, .25, 12);
-  if (program.step === 0) run.dur = .12;
+  run.dur = runDuration(str.length);
   run.t0 = now();
   run.active = true;
   run.glowDirty = true;
@@ -954,7 +1078,7 @@ function updateRun(dt) {
     const cur = run.drawCur;
     if (cur && cur.i < target) {
       const scale = f.scale, ox = f.ox, oy = f.oy;
-      LSYS.cursorAdvance(cur, Math.max(1, Math.min(24000, Math.ceil(target - cur.i))), (x1, y1, x2, y2) => {
+      LSYS.cursorAdvance(cur, Math.max(1, Math.min(4096, Math.ceil(target - cur.i))), (x1, y1, x2, y2) => {
         const ax = ox + x1 * scale, ay = oy + y1 * scale;
         const bx = ox + x2 * scale, by = oy + y2 * scale;
         drawSegment(plantBase, ax, ay, bx, by, MONITORS.p3.phos.main, 1.7, .95);
@@ -962,6 +1086,7 @@ function updateRun(dt) {
         run.tip.x = bx; run.tip.y = by;
         run.top = Math.min(run.top, ay, by);
       });
+      run.shown = cur.i;
     }
     if (run.followAt && !camera.follow && t >= run.followAt) {
       camera.follow = true;
@@ -973,6 +1098,7 @@ function updateRun(dt) {
     }
     if (run.p >= 1 && run.drawCur && run.drawCur.done) {
       run.active = false; run.done = true; run.doneAt = now();
+      run.shown = run.total;
       run.scroll = 0;
       const framed = camera.follow;
       camera.follow = false;
@@ -1587,7 +1713,6 @@ function drawP1(t) {
 
   // rules: five visible rows, up to the whole alphabet
   const keys = ruleList();
-  ensureRuleVisible();
   for (let r = 0; r < EDIT_LAYOUT.rulesMax; r++) {
     const i = editor.ruleScroll + r;
     const y = EDIT_LAYOUT.ruleY(r);
@@ -1720,13 +1845,13 @@ function drawP3(t) {
   const w = m.screen.w, h = m.screen.h;
   g.fillStyle = 'rgba(90,55,10,.20)'; g.fillRect(0, 0, w, 12);
   const done = run.done && run.str && run.last && !run.last.error;
-  const previewing = ui.live && (work.phase === 'derive' || work.phase === 'preview' || work.phase === 'draw');
+  const previewing = ui.live && (work.phase === 'count' || work.phase === 'rules' || work.phase === 'derive' || work.phase === 'preview' || work.phase === 'draw');
   text(g, 'RESULT', 4, 3, p.main, 1);
-  text(g, previewing ? (work.phase === 'derive' ? 'DERIVING' : 'LIVE') : done ? 'DONE' : (run.str ? run.str.length + ' SYM' : 'ITER ' + program.iter),
+  text(g, previewing ? (work.phase === 'count' || work.phase === 'rules' ? 'PREPARING' : work.phase === 'derive' ? 'DERIVING' : 'LIVE') : done ? 'DONE' : (run.str ? run.str.length + ' SYM' : 'ITER ' + program.iter),
     w - 4, 3, p.dim, 1, 'right');
 
   if (run.active) {
-    const pos = run.p * run.total;
+    const pos = run.shown || 0;
     const line = Math.floor(pos / P3_COLS);
     const max = Math.max(0, p3LineCount() - P3_ROWS);
     run.scroll = clamp(line - 4, 0, max);
@@ -1735,7 +1860,7 @@ function drawP3(t) {
     g.strokeStyle = p.dim;
     g.strokeRect(12.5, h - 14.5, barW, 5);
     g.fillStyle = p.main;
-    g.fillRect(14, h - 13, Math.round((barW - 3) * run.p), 2);
+    g.fillRect(14, h - 13, Math.round((barW - 3) * (run.total ? pos / run.total : 0)), 2);
     endScreen();
     return;
   }
@@ -1765,10 +1890,11 @@ const TRACE = { cols: 28, rowsSk: 3, rowsNext: 4, pitch: 6, line: 8, skY: 24, di
 
 function traceSlice() {
   const d = derivations();
-  const gen = clamp(trace.gen, 0, d.steps.length - 1);
+  const maxGen = Math.max(0, d.steps.length - 1);
+  const gen = clamp(trace.gen, 0, maxGen);
   trace.gen = gen;
-  const cur = d.steps[gen];
-  return { d, gen, cur, maxGen: d.steps.length - 1 };
+  const cur = d.steps[gen] || '';
+  return { d, gen, cur, maxGen, pending: d.pending, complete: d.complete };
 }
 
 function traceWindow() {
@@ -1776,7 +1902,7 @@ function traceWindow() {
   const next = d.steps[gen + 1];
   const vis = TRACE.cols * TRACE.rowsSk;
   const scroll = trace.scroll;
-  const key = d.rev + '|' + gen + '|' + scroll + '|' + d.pending;
+  const key = d.rev + '|' + gen + '|' + scroll + '|' + d.pending + '|' + d.steps.length;
   if (trace.win && trace.win.key === key) return trace.win;
   let out = '';
   const spans = [];
@@ -1820,7 +1946,7 @@ function drawP4(t) {
   // length and the rule symbols this generation contains
   const lenLabel = 'S' + gen + ' (' + cur.length + ')';
   text(g, lenLabel, 4, 14, p.dim, 1);
-  const stats = d.stats[gen] || [];
+  const stats = statsFor(gen);
   let counts = '';
   for (const [ch, n] of stats) {
     const attempt = counts ? counts + ' ' + ch + ':' + n : ch + ':' + n;
@@ -1898,6 +2024,8 @@ function drawP4(t) {
         text(g, win.out.slice(abs0, abs1), 4, y, p.main, 1);
       }
     }
+  } else if (d.pending) {
+    text(g, 'BUILDING...', 4, TRACE.nextY, p.bright, 1);
   } else {
     text(g, d.complete ? 'FINAL STRING' : 'TOO BIG TO FINISH', 4, TRACE.nextY, p.bright, 1);
     text(g, d.complete ? 'EXECUTE DRAWS IT' : 'LOWER ITER OR SIMPLIFY', 4, TRACE.nextY + TRACE.line + 3, p.dim, 1);
@@ -2147,6 +2275,8 @@ function openFreeCard() {
     '#dfe9ff', [{ label: 'HIDE', fn: null }]);
 }
 function startFree() {
+  cancelWork();
+  requestWork(.1);
   ui.lesson = LESSONS.length;
   ui.stage = 'free';
   ui.appsLive = true;
@@ -2193,7 +2323,9 @@ function restoreSession() {
   ui.appsLive = true;
   ui.live = !!d.live;
   ui.execBase = run.executions;
+  program.rev = (program.rev || 0) + 1;
   camera.overview();
+  requestWork(.1);
   if (ui.live) beginLive();
   return true;
 }
@@ -2557,7 +2689,7 @@ function handleP1(local) {
     run.liveLimit = false;
     sClick();
     if (ui.live) beginLive();
-    else { cancelWork(); requestWork(.1); }
+    else { cancelWork(); if (!run.active) requestWork(.1); }
     saveSessionSoon();
     return;
   }
@@ -2573,6 +2705,7 @@ function handleP1(local) {
     if (ruleList().length >= RULE_LIMIT) return;
     editor.field = 'new';
     editor.scroll = 0;
+    ensureRuleVisible();
     sClick(); return;
   }
   if (hit.startsWith('lhs:')) {
@@ -2593,6 +2726,7 @@ function handleP1(local) {
     editor.scroll = base;
     editor.caret = clamp(base + Math.round((local.x - EDIT_LAYOUT.ruleValueX) / 6), 0, program.rules[k].length);
     syncEditorScroll(program.rules[k], EDIT_LAYOUT.ruleCols);
+    ensureRuleVisible();
     sClick(); return;
   }
   const dir = hit.slice(-1), key = hit.slice(0, -1);
@@ -2619,7 +2753,19 @@ function editorKey(ev) {
   }
   if (ev.key === 'Enter') { execute(); return true; }
   if (ev.key === 'Escape') { e.field = null; return true; }
-  if (ev.key === 'Tab') { cycleField(ev.shiftKey ? -1 : 1); return true; }
+  if (ev.key === 'Tab') {
+    if (e.field.startsWith('lhs:')) {
+      const k = e.field.slice(4);
+      e.field = 'rule:' + k;
+      e.caret = ev.shiftKey ? program.rules[k].length : 0;
+      syncEditorScroll(program.rules[k], fieldCols(e.field));
+      if (ev.shiftKey) cycleField(-1);
+      ensureRuleVisible();
+      return true;
+    }
+    cycleField(ev.shiftKey ? -1 : 1);
+    return true;
+  }
 
   if (e.field === 'new') {
     if (ev.key.length === 1 && /^[A-Za-z]$/.test(ev.key)) {
@@ -2629,6 +2775,7 @@ function editorKey(ev) {
         e.caret = program.rules[k].length;
         e.scroll = 0;
         syncEditorScroll(program.rules[k], EDIT_LAYOUT.ruleCols);
+        ensureRuleVisible();
       } else if (ruleList().length < RULE_LIMIT) {
         program.rules[k] = '';
         e.field = 'rule:' + k;
@@ -2674,6 +2821,7 @@ function editorKey(ev) {
       delete program.rules[key];
       e.field = null;
       e.scroll = 0;
+      e.ruleScroll = clamp(e.ruleScroll, 0, maxRuleScroll());
       invalidate();
     }
     return true;
@@ -2722,6 +2870,7 @@ function cycleField(dir) {
   const v = next === 'axiom' ? program.axiom : next === 'new' ? '' : program.rules[next.slice(5)];
   editor.caret = dir > 0 ? 0 : v.length;
   syncEditorScroll(v, fieldCols(next));
+  ensureRuleVisible();
 }
 
 /* ---- global input wiring ------------------------------------------------- */
@@ -2867,12 +3016,15 @@ function beginIntro() {
 
 function resetRun() {
   cancelWork();
+  run.livePaused = true;
   run.active = false; run.done = false; run.error = ''; run.liveLimit = false;
   run.last = null; run.str = ''; run.total = 0; run.placed = null;
-  run.scroll = 0;
+  run.drawCur = null; run.scroll = 0;
   clearPlant();
+  run.glowDirty = false;
   camera.box = null;
   camera.overview();
+  requestWork(.1);
   saveSessionSoon();
   sThunk();
 }
@@ -2886,7 +3038,7 @@ function updatePower(dt) {
 
 let lastT = now();
 let prevCamX = NaN, prevCamY = NaN, prevCamZ = NaN;
-function frame() {
+function frameBody() {
   const t = now();
   const dt = Math.min(.05, t - lastT);
   lastT = t;
@@ -2967,10 +3119,15 @@ function frame() {
   drawHUD(t);
   drawCard(t);
   drawCursor();
-  requestAnimationFrame(frame);
 }
 
-window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram, cycleField, work, derivCache, WORK_MS,
+// A draw error must not stop the clock: the next frame is always scheduled.
+function frame() {
+  try { frameBody(); } finally { requestAnimationFrame(frame); }
+}
+
+window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram, cycleField, work, WORK_MS, beginLive,
+  get derivCache() { return derivCache; },
   clickWorld(wx, wy) {
     const c = document.getElementById('game');
     const r = c.getBoundingClientRect();

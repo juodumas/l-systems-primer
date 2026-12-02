@@ -14,11 +14,11 @@ https://juodumas.github.io/l-systems-primer/.
 | `primer.css`    | Letterboxing and the 16:9 canvas. |
 | `primer.js`     | Everything else: room, CRTs, language, lessons. |
 
-The page draws in a 640x360 world, but the canvas backing store follows the
-viewport (and device pixel ratio), so every frame is rendered at real screen
-resolution. Monitor contents are drawn straight into the scene and glyph
-pixels snap to the device grid: text stays legible and does not shimmer while
-the camera zooms. Below a readable size the screens switch to a large-print
+The page draws in a 640x360 world. The canvas backing store follows the
+viewport and device pixel ratio, capped at about eight million pixels per screen
+buffer so a 4K window stays bounded. Monitor contents are drawn
+straight into the scene and glyph pixels snap to the device grid: text stays
+legible and does not shimmer while the camera zooms. Below a readable size the screens switch to a large-print
 summary instead of pretending to be legible.
 
 ## The machine
@@ -70,7 +70,7 @@ shortens the step at every bracket level, so `1` is pure geometry and `.8`
 looks like a plant.
 
 `?` opens a reference card with the same table. Every run is deterministic:
-STEP is milliseconds per symbol (0 gives a 0.12s drawing), GLOW is how long
+STEP is milliseconds per symbol (0 draws in about 0.12 s, or as the frame budget allows for large runs), GLOW is how long
 the bright trail takes to fade. A finished drawing is scaled to fit the room.
 
 ## Lessons and cards
@@ -107,7 +107,7 @@ The program, current lesson and exercise marks are saved in
 
 | key | action |
 | --- | ------ |
-| `Enter` | execute (when the grammar editor is not focused) |
+| `Enter` | execute, including from a focused grammar field |
 | `L` | reopen the current lecture (or the Free Play card in free play) |
 | `?` / `H` | reference card |
 | `R` | clear the current drawing; keep program and progress |
@@ -115,16 +115,17 @@ The program, current lesson and exercise marks are saved in
 | `1`–`6` | free play presets: tree, koch, sierpinski, hilbert, dragon, bush |
 | `M` | mute |
 | `Esc` | leave the editor field, or return to the room overview |
-| wheel | zoom at the pointer; over a final RESULT string or TRACE, scroll it |
+| wheel | zoom at the pointer; scroll a final RESULT string, TRACE, or the rule list |
 
 ## Extending
 
-* **A new preset**: add to `PRESETS`; keys 1-6 in free play use the first six.
+* **A new preset**: add to `PRESETS`; free-play keys 1-6 map to tree, koch, sierpinski, hilbert, dragon, bush.
 * **A new parameter**: add an entry to `EDIT_LAYOUT.params` (label, value
   centre, width, step, min, max, format) and a field to `program`; `hitP1`
   derives the hit boxes from the layout.
-* **A different turtle**: `LSYS.cursorAdvance()` is pure - string in, pen
-  movements out. If you change the vocabulary, change the reference card text.
+* **A different turtle**: `LSYS.cursorAdvance()` walks a string and reports pen
+  movements through its callback. If you change the vocabulary, change the
+  reference card text.
 * **A new screen**: each app has a `drawP*` function and a `hitP*`; monitor
   positions live in `MONITORS`.
 
@@ -135,7 +136,11 @@ Debug hook: `window.__P` exposes camera, run state, program, monitors and
 
 * The grammar alphabet is the fixed turtle above; per-symbol actions are not
   supported. The renderer vocabulary is the one in the reference card.
-* Every generation is capped at 1,000,000 symbols. ITER runs to 20; the rule
-  list holds the 26 letters. LIVE and EXECUTE share the same cap, and the
-  preview is built in slices so typing stays responsive at any size.
+* Every generation is capped at 1,000,000 symbols, axiom included; bracket
+  depth is capped at 16,384. ITER runs to 20 and the rule list holds the 26
+  letters. LIVE and EXECUTE share the same cap, and the preview is built in
+  slices with a soft per-frame budget, so typing stays responsive while a large
+  preview is prepared.
+* LIVE keeps two scratch canvases of 1440×1460 pixels (about 16 MiB together
+  at four bytes per pixel) in addition to the two display layers.
 * Free play presets (`1`–`6`) are keyboard-driven; press `L` or click `FREE PLAY` in the top bar to reopen the list.
