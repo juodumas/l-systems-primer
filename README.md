@@ -53,8 +53,10 @@ frames, even with an editor field selected. A hidden tab pauses the run and
 resumes where you left it. The controls still make sounds, but there is no
 continuous room hum.
 
-The monitors are fixed in the room. Click a screen to bring it into focus;
-the RESULT screen carries the plant that grows from its top.
+The monitors are fixed in the room. Click a control to use it, or click TRACE
+to give it the arrow keys. Neither click moves the camera. Drag the room
+background to pan; roll the wheel over a large-print summary to zoom in until
+the controls appear.
 
 ## The language
 
@@ -82,7 +84,8 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 
 Use BACK and NEXT to move between lessons. HIDE puts the card away without
 leaving the lesson. The room still works around an open card: pan, zoom, edit
-a rule or press EXECUTE. A completed exercise is marked DONE; you decide when
+a rule or press EXECUTE. Drag the background upwards to bring GRAMMAR above
+the card, even when zoomed out. A completed exercise is marked DONE; you decide when
 to move on. Press `L` or click the lesson name to bring the card back.
 
 The six entries in `LESSONS` each supply a title, preset, body, task and check.
@@ -114,7 +117,7 @@ only EXECUTE counts as a run. Neither command changes your lesson progress.
 | `1`–`6` | free play presets: tree, koch, sierpinski, hilbert, dragon, bush |
 | `M` | mute |
 | `Esc` | leave the editor field, or return to the room overview |
-| wheel | zoom at the pointer; scroll a final RESULT string, TRACE, or the rule list |
+| wheel | zoom at the pointer; scroll a long RESULT string, TRACE, or the rule list |
 
 ## Extending
 

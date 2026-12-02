@@ -7,11 +7,14 @@
    --------------------------------------------------------------------------- */
 const W = 640, H = 360;
 const WORLD = { w: 760, h: 1100 };
-const FLOOR_Y = 886;
+const FLOOR_Y = 886, CASING_TOP = 694;
+const STROKE_WIDTH = 1.7;
+const MAX_ZOOM = 2.6;
 // The plant leaves the top of the middle monitor, wherever that monitor is.
 function p3Origin() {
   const m = MONITORS.p3;
-  return { x: m.cx, y: m.screen.y };
+  // The lower edge of the settled stroke touches the casing, not the glass.
+  return { x: m.cx, y: m.screen.y - m.bezel - STROKE_WIDTH / 2 };
 }
 
 const PHOS = {
@@ -21,12 +24,13 @@ const PHOS = {
 };
 
 const MONITORS = {
-  p1: { phos: PHOS.p1, screen: { x: 40,  y: 712, w: 176, h: 112 }, bezel: 18 },
-  p3: { phos: PHOS.p3, screen: { x: 272, y: 686, w: 196, h: 128 }, bezel: 20 },
-  p4: { phos: PHOS.p4, screen: { x: 520, y: 712, w: 176, h: 112 }, bezel: 18 }
+  p1: { phos: PHOS.p1, screen: { x: 40,  w: 176, h: 112 }, bezel: 18 },
+  p3: { phos: PHOS.p3, screen: { x: 272, w: 196, h: 128 }, bezel: 20 },
+  p4: { phos: PHOS.p4, screen: { x: 520, w: 176, h: 112 }, bezel: 18 }
 };
 const MONITOR_LIST = Object.values(MONITORS);
 for (const m of MONITOR_LIST) {
+  m.screen.y = CASING_TOP + m.bezel;
   m.cx = m.screen.x + m.screen.w / 2;
   m.cy = m.screen.y + m.screen.h / 2;
   m.glassCache = { c: null, g: null, x0: 0, y0: 0, w: 0, h: 0, cw: 0, ch: 0, cx: NaN, cy: NaN, zoom: NaN, vigGrad: null, pat: null };
@@ -171,7 +175,8 @@ function beginScreen(m) {
 }
 function endScreen() { ctx.restore(); }
 function lodActive() {
-  return viewScale * camera.zoom * 6 < 10;
+  // Even a narrow viewport can reach the editor at full manual zoom.
+  return camera.zoom < MAX_ZOOM && viewScale * camera.zoom * 6 < 10;
 }
 function drawLodScreen(m, status) {
   const g = beginScreen(m), p = m.phos;
@@ -823,7 +828,7 @@ function updateWork() {
       const scale = f.scale, ox = f.ox, oy = f.oy;
       LSYS.cursorAdvance(work.drawCur, 256, (x1, y1, x2, y2) => {
         drawSegment(liveBase, ox + x1 * scale, oy + y1 * scale, ox + x2 * scale, oy + y2 * scale,
-          MONITORS.p3.phos.main, 1.7, .95);
+          MONITORS.p3.phos.main, STROKE_WIDTH, .95);
         drawSegment(liveGlow, ox + x1 * scale, oy + y1 * scale, ox + x2 * scale, oy + y2 * scale,
           MONITORS.p3.phos.bright, 3.6, .50);
       });
@@ -987,7 +992,7 @@ function updateRun(dt) {
       LSYS.cursorAdvance(cur, Math.max(1, Math.min(4096, Math.ceil(target - cur.i))), (x1, y1, x2, y2) => {
         const ax = ox + x1 * scale, ay = oy + y1 * scale;
         const bx = ox + x2 * scale, by = oy + y2 * scale;
-        drawSegment(plantBase, ax, ay, bx, by, MONITORS.p3.phos.main, 1.7, .95);
+        drawSegment(plantBase, ax, ay, bx, by, MONITORS.p3.phos.main, STROKE_WIDTH, .95);
         drawSegment(plantGlow, ax, ay, bx, by, MONITORS.p3.phos.bright, 3.6, .50);
         run.tip.x = bx; run.tip.y = by;
         run.top = Math.min(run.top, ay, by);
@@ -1061,13 +1066,6 @@ const camera = {
     this.box = null;
     this.set(370, 796, .88);
   },
-  focus(id) {
-    const m = MONITORS[id];
-    this.follow = false;
-    this.box = null;
-    this.bounds = { x1: -200, y1: -160, x2: WORLD.w + 200, y2: WORLD.h };
-    this.set(m.cx, m.cy + 5, id === 'p3' ? 1.65 : 1.8);
-  },
   fitBox(box, topInset, bottomInset) {
     const w = Math.max(60, box.x2 - box.x1);
     const h = Math.max(60, box.y2 - box.y1);
@@ -1105,13 +1103,20 @@ const camera = {
     } else {
       this.x = this.tx; this.y = this.ty; this.zoom = this.tz;
     }
-    this.zoom = clamp(this.zoom, .34, 2.6);
+    this.zoom = clamp(this.zoom, .34, MAX_ZOOM);
     const hw = W / 2 / this.zoom, hh = H / 2 / this.zoom;
     const b = this.bounds;
     if (b.x2 - b.x1 > hw * 2) this.x = clamp(this.x, b.x1 + hw, b.x2 - hw);
     else this.x = (b.x1 + b.x2) / 2;
-    if (b.y2 - b.y1 > hh * 2) this.y = clamp(this.y, b.y1 + hh, b.y2 - hh);
-    else this.y = (b.y1 + b.y2) / 2;
+    let maxY = b.y2 - hh;
+    if (ui.card) {
+      // A downward pan can centre GRAMMAR in the space between HUD and card,
+      // even when the covered part of a zoomed-out viewport is past the floor.
+      const mid = (16 + cardMetrics(ui.card).y) / 2;
+      maxY = Math.max(maxY, MONITORS.p1.cy + (H / 2 - mid) / this.zoom);
+    }
+    const minY = b.y1 + hh;
+    this.y = minY <= maxY ? clamp(this.y, minY, maxY) : (minY + maxY) / 2;
     if (!this.anim && !this.follow) { this.tx = this.x; this.ty = this.y; }
   },
   apply(g = ctx) {
@@ -1135,7 +1140,7 @@ const camera = {
   zoomAt(sx, sy, f) {
     wake();
     const before = this.toWorld(sx, sy);
-    const z = clamp(this.tz * f, .42, 2.6);
+    const z = clamp(this.tz * f, .42, MAX_ZOOM);
     this.tz = z;
     this.tx = before.x - (sx - W / 2) / z;
     this.ty = before.y - (sy - H / 2) / z;
@@ -1605,7 +1610,7 @@ function drawP1(t) {
     endScreen();
     return;
   }
-  if (lodActive()) { drawLodScreen(m, 'EDIT'); return; }
+  if (lodActive()) { drawLodScreen(m, 'WHEEL TO ZOOM'); return; }
   const g = beginScreen(m);
   g.fillStyle = 'rgba(20,80,45,.18)'; g.fillRect(0, 0, m.screen.w, 12);
   text(g, 'GRAMMAR', 4, 3, p.main, 1);
@@ -2087,7 +2092,7 @@ const FREE_HINT = '1-6 PRESETS  ENTER EXECUTE  ? HELP  R CLEAR';
 
 function currentLesson() { return LESSONS[ui.lesson] || null; }
 function currentHint() {
-  const esc = (ui.appsLive && (ui.focus !== null || camera.zoom > 1.05)) ? '  ESC ROOM' : '';
+  const esc = (ui.appsLive && camera.zoom > 1.05) ? '  ESC ROOM' : '';
   if (ui.stage === 'free') return FREE_HINT + esc;
   const l = currentLesson();
   if (!l) return '';
@@ -2610,7 +2615,7 @@ function updateHover(world) {
     }
     ui.cardHover = -1;
     // Outside the card the room still receives clicks, so it must also show
-    // the hand over anything clickable: lesson label, monitors, controls.
+    // the hand over its controls and the lesson label.
   }
   if (ui.lessonRect && inRect(ui.lessonRect, { x: ui.mouse.x, y: ui.mouse.y }) &&
       (ui.stage === 'free' || (ui.stage === 'play' && ui.lesson >= 0))) {
@@ -2622,14 +2627,14 @@ function updateHover(world) {
   if (!id) return;
   if (!ui.appsLive && id !== 'p1') return;   // before the first run only P1 has a control
   const local = screenLocal(MONITORS[id], world);
-  if (id === 'p1') editor.hover = hitP1(local);
-  else if (id === 'p4') {
+  if (id === 'p1') {
+    editor.hover = hitP1(local);
+    if (editor.hover) ui.hover = 'control';
+  } else if (id === 'p4') {
     const hit = hitP4(local);
-    trace.hover = (hit && hit.startsWith('sym:')) ? +hit.slice(4) : -1;
-    ui.hover = (hit || ui.focus !== 'p4') ? 'monitor' : null;
-    return;
+    if (hit && hit.startsWith('sym:')) trace.hover = +hit.slice(4);
+    if (hit) ui.hover = 'control';
   }
-  ui.hover = 'monitor';
 }
 
 function handleCardClick(p) {
@@ -2665,24 +2670,16 @@ function handlePointerDown(world, screenPt) {
   if (id) {
     ui.mouse.drag.mode = 'screen';
     if (!ui.appsLive && id !== 'p1') return;
-    initAudio();
+    // Keyboard focus follows the click; the camera does not. Hidden controls
+    // on a summary screen return no hit, just like a patch of bare glass.
+    ui.focus = id;
     const local = screenLocal(MONITORS[id], world);
-    // A legible control under the pointer acts immediately without re-framing;
-    // bare glass (or an LOD screen) brings the monitor into focus.
-    const control = id === 'p1' ? hitP1(local) : id === 'p4' ? hitP4(local) : null;
-    if (control) {
-      if (id !== 'p1') editor.field = null;
-      ui.focus = id;
-      if (id === 'p1') handleP1(local);
-      else if (id === 'p4') handleP4(local);
-      return;
-    }
     if (id !== 'p1') editor.field = null;
-    if (ui.focus !== id) { ui.focus = id; camera.focus(id); sClick(); return; }
     if (id === 'p1') handleP1(local);
     else if (id === 'p4') handleP4(local);
     return;
   }
+  ui.focus = null;
   editor.field = null;
 }
 
@@ -2889,7 +2886,6 @@ canvasEl.addEventListener('pointermove', ev => {
   wake();
   const p = toCanvas(ev);
   ui.mouse.x = p.x; ui.mouse.y = p.y; ui.mouse.visible = true;
-  if (!ui.mouse.down) updateHover(camera.toWorld(p.x, p.y));
 });
 canvasEl.addEventListener('pointerleave', () => { ui.mouse.visible = false; wake(); });
 canvasEl.addEventListener('pointerdown', ev => {
@@ -2933,7 +2929,7 @@ canvasEl.addEventListener('wheel', ev => {
         return;
       }
     }
-    if (screenHit(MONITORS.p3, world) && !lodActive() && run.done && run.str) {
+    if (screenHit(MONITORS.p3, world) && !lodActive() && run.done && p3MaxScroll() > 0) {
       run.scroll = clamp(run.scroll + (ev.deltaY < 0 ? -2 : 2), 0, p3MaxScroll());
       return;
     }
@@ -3027,7 +3023,7 @@ function beginIntro() {
   loadProgram(PRESETS.tree);
   ui.stage = 'intro';
   setAppsLive(false);
-  ui.focus = 'p3';
+  ui.focus = null;
   camera.box = null;
   camera.overview();
 }
@@ -3066,6 +3062,8 @@ function frameBody() {
   updateRun(dt);
   updateWork();
   updatePower(dt);
+  // A stationary pointer can acquire (or lose) a control when the room moves.
+  if (ui.mouse.visible && !ui.mouse.down) updateHover(camera.toWorld(ui.mouse.x, ui.mouse.y));
   const camStill = camera.x === prevCamX && camera.y === prevCamY && camera.zoom === prevCamZ;
   prevCamX = camera.x; prevCamY = camera.y; prevCamZ = camera.zoom;
   const livePlant = !!(run.placed && (run.active || run.glowDirty));
