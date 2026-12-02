@@ -2900,6 +2900,7 @@ canvasEl.addEventListener('pointerdown', ev => {
   handlePointerDown(world, p);
 });
 window.addEventListener('pointerup', () => {
+  if (ui.mouse.down) wake(); // refresh hover at the end of the drag
   ui.mouse.down = false;
   ui.mouse.drag = null;
 });
@@ -2954,6 +2955,17 @@ window.addEventListener('keydown', ev => {
       ((ev.ctrlKey || ev.altKey) && !altSymbol)) return;
   wake();
   if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }
+  if (ui.focus === 'p4') {
+    if (ev.key === 'ArrowLeft') { stepTrace(-1); ev.preventDefault(); return; }
+    if (ev.key === 'ArrowRight') { stepTrace(1); ev.preventDefault(); return; }
+    if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+      const d = ev.key === 'ArrowUp' ? -TRACE.cols : TRACE.cols;
+      trace.scroll = clamp(trace.scroll + d, 0, traceMaxScroll());
+      trace.win = null;
+      ev.preventDefault();
+      return;
+    }
+  }
   if (ui.card) {
     if (ev.key === 'Escape') { dismissCard(); return; }
     // The room behind a card is live: clicks already pass through to GRAMMAR,
@@ -2968,17 +2980,6 @@ window.addEventListener('keydown', ev => {
   }
   if (ui.focus === 'p1' && editor.field) {
     if (editorKey(ev)) { ev.preventDefault(); return; }
-  }
-  if (ui.focus === 'p4') {
-    if (ev.key === 'ArrowLeft') { stepTrace(-1); ev.preventDefault(); return; }
-    if (ev.key === 'ArrowRight') { stepTrace(1); ev.preventDefault(); return; }
-    if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
-      const d = ev.key === 'ArrowUp' ? -TRACE.cols : TRACE.cols;
-      trace.scroll = clamp(trace.scroll + d, 0, traceMaxScroll());
-      trace.win = null;
-      ev.preventDefault();
-      return;
-    }
   }
   if (ev.key === 'Enter') { if (!run.active) execute(); return; }
   if (ev.key === 'r' || ev.key === 'R') {
