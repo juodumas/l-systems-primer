@@ -1843,7 +1843,7 @@ function drawP4(t) {
   const m = MONITORS.p4, p = m.phos;
   if (!ui.appsLive && !run.active && !run.done) { drawArrowScreen(m, 'left', t); return; }
   const { d, gen, cur, maxGen } = traceSlice();
-  const generation = gen ? 'PASS ' + gen : 'AXIOM';
+  const generation = gen ? 'ITER ' + gen : 'AXIOM';
   if (lodActive()) { drawLodScreen(m, generation); return; }
   const g = beginScreen(m);
   const w = m.screen.w;
@@ -1903,7 +1903,7 @@ function drawP4(t) {
   // divider: what generation k becomes
   g.fillStyle = p.dim; g.fillRect(4, TRACE.divY - 2, w - 8, 1);
   if (gen < maxGen) {
-    text(g, '-> PASS ' + (gen + 1) + ' (' + d.steps[gen + 1].length + ')', 4, TRACE.divY, p.dim, 1);
+    text(g, '-> ITER ' + (gen + 1) + ' (' + d.steps[gen + 1].length + ')', 4, TRACE.divY, p.dim, 1);
   }
 
   // generation k+1, aligned to the visible slice of k
@@ -2044,29 +2044,29 @@ THE FOURTH SIDE MEETS THE FIRST. WHERE WILL IT END AT 60 DEGREES?`,
   },
   {
     title: 'REWRITING',
-    preset: { ...PRESETS.koch, iter: 0 },
-    body: `AT ~ITER~ 0, PRESS EXECUTE. THE PEN READS ~F--F--F~ AND DRAWS A TRIANGLE.
-SET ITER TO 1. POINT AT AN ~F~ IN THE AXIOM ON ~TRACE~.
-BELOW IT, ~F+F--F+F~ TAKES ITS PLACE. FOUR STEPS PUT A BUMP IN ONE SIDE.
+    preset: { ...PRESETS.square, axiom: 'F', rules: { F: 'F+F' }, iter: 1 },
+    body: `READ THE RULE ~F=F+F~ AS "FOR EACH F, WRITE F+F IN ITS PLACE."
+~ITER~ COUNTS ROUNDS OF REWRITING. AT 0 WE HAVE JUST THE AXIOM, ~F~.
+ONE ROUND GIVES ~F+F~. THE PEN READS IT AND DRAWS A CORNER.
 
-PASS 2 USES THE SAME RULE ON EACH NEW ~F~. FOUR STEPS BECOME SIXTEEN.`,
-    task: 'EXECUTE AT ITER 0, THEN 1, 2 AND 3',
-    check: p => p.iter >= 3
+NEXT ROUND, BOTH COPIES OF ~F~ ARE REPLACED. THE ~+~ HAS NO RULE AND STAYS.`,
+    task: 'EXECUTE AT ITER 1. WILL THE PATH CLOSE AT 2? TRY IT',
+    check: p => p.iter === 2
   },
   {
     title: 'BRANCHES',
-    preset: { ...PRESETS.branch, iter: 1, rules: { F: 'F[+F]F' } },
-    body: `IN ~F[+F]F~, THE FIRST ~F~ DRAWS A STEP ALONG THE STEM.
+    preset: { ...PRESETS.branch, iter: 1, taper: 1, rules: { F: 'F[+F]F' } },
+    body: `THIS RULE REPLACES ~F~ WITH ~F[+F]F~. THE FIRST F STARTS THE STEM.
 ~[~ SAVES THE PEN'S PLACE AND DIRECTION. ~+F~ DRAWS A BRANCH.
-~]~ RETURNS THE PEN TO THE FORK, FACING ALONG THE STEM AGAIN.
+~]~ TAKES THE PEN BACK TO THE FORK. THE LAST F CONTINUES THE STEM.
 
-THE LAST ~F~ EXTENDS THE STEM. WHAT WOULD ~[-F]~ ADD?`,
-    task: 'ADD [-F] TO THE END OF THE F RULE AND EXECUTE',
-    check: p => (p.rules.F || '').includes('[-F]')
+WHERE WOULD YOU PUT ~[-F]~ TO GROW A BRANCH OPPOSITE THE FIRST ONE?`,
+    task: 'ADD THE SECOND BRANCH AT THE SAME FORK AND EXECUTE',
+    check: p => /F(?:\[\+F\]\[-F\]|\[-F\]\[\+F\])F/.test(p.rules.F || '')
   },
   {
     title: 'VARIABLES',
-    preset: { ...PRESETS.tree, rules: { X: PRESETS.tree.rules.X } },
+    preset: { ...PRESETS.tree, iter: 2, rules: { X: PRESETS.tree.rules.X } },
     body: `LOOK AT THE RULE FOR ~X~. ONE ~X~ GIVES THREE NEW ONES: ~F[+X][-X]FX~.
 THE PEN SKIPS THIS VARIABLE. THINK OF IT AS A BUD FOR THE NEXT PASS.
 
@@ -2078,13 +2078,13 @@ WHAT IF EACH OF THOSE STEPS BECAME TWO?`,
   {
     title: 'SCULPTING',
     preset: { ...PRESETS.fern, taper: 1 },
-    body: `RUN THE FERN ONCE. AT ~TAPER~ 1.00 EVEN ITS FINEST TWIGS
-ARE DRAWN WITH THE SAME STEP AS THE STEM.
+    body: `DRAW THE FERN AT ~TAPER~ 1.00. THE PEN TAKES THE SAME SIZE STEP
+IN A TWIG AS IT DOES IN THE STEM.
 
-AT 0.80 EACH ~[~ CUTS THE STEP TO FOUR FIFTHS OF ITS LENGTH.
-~]~ RESTORES THE OLD LENGTH. NOT A LETTER ON ~RESULT~ HAS CHANGED.`,
-    task: 'TURN ON LIVE, SET TAPER TO 0.85 OR LESS AND EXECUTE',
-    check: p => p.taper <= .85
+AT 0.80 EACH ~[~ CUTS THE STEP TO FOUR FIFTHS OF ITS CURRENT LENGTH.
+~]~ RESTORES THE OLD LENGTH. THE SYMBOLS IN ~RESULT~ STAY THE SAME.`,
+    task: 'SET TAPER TO 0.80 AND EXECUTE. COMPARE THE TWIGS WITH THE STEM',
+    check: p => p.taper === .8
   }
 ];
 
@@ -2211,9 +2211,13 @@ const grammarError = document.getElementById('grammar-error');
 function pixelLabel(el, label = el.textContent) {
   const ink = document.createElement('canvas');
   ink.width = textWidth(label); ink.height = 7;
-  ink.setAttribute('aria-hidden', 'true');
-  text(ink.getContext('2d'), label, 0, 0, '#c8e6d5');
-  el.replaceChildren(label, ink); // the native label remains for assistive technology
+  text(ink.getContext('2d'), label, 0, 0, '#fff');
+  const pixels = document.createElement('span');
+  pixels.className = 'ink';
+  pixels.setAttribute('aria-hidden', 'true');
+  pixels.style.aspectRatio = ink.width + ' / 7';
+  pixels.style.setProperty('--letters', 'url(' + ink.toDataURL() + ')');
+  el.replaceChildren(label, pixels); // keep the native accessible name
 }
 document.querySelectorAll('.pixel-label').forEach(el => pixelLabel(el));
 
