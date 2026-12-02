@@ -2006,7 +2006,7 @@ function stepTrace(dir) {
    11. UI — the lesson script, HUD, cards and input.
    --------------------------------------------------------------------------- */
 const ui = {
-  card: null, pending: null,
+  card: null, machineCardAt: 0,
   focus: null,
   mouse: { x: W / 2, y: H / 2, down: false, visible: false, drag: null },
   hover: null,
@@ -2119,9 +2119,6 @@ function showCard(title, body, color, buttons, opts) {
   ui.cardHover = -1;
   sClick();
 }
-function showCardSoon(title, body, color, buttons, delay, opts) {
-  ui.pending = { title, body, color, buttons, at: now() + (delay || 1.4), opts };
-}
 function dismissCard() {
   wake();
   if (!ui.card) return;
@@ -2158,8 +2155,7 @@ function startLesson(i, opts) {
 }
 function openLessonCard(i) {
   const l = LESSONS[i];
-  const buttons = [];
-  if (i > 0) buttons.push({ label: '< BACK', fn: () => startLesson(i - 1) });
+  const buttons = [{ label: '< BACK', fn: i ? () => startLesson(i - 1) : openMachineCard }];
   buttons.push(i < LESSONS.length - 1
     ? { label: 'NEXT >', fn: () => startLesson(i + 1) }
     : { label: 'FREE PLAY >', fn: () => startFree() });
@@ -2188,7 +2184,7 @@ TRY THESE RULES WITH ITER AT 3:
 AN EDGE: START WITH ~F~ AT 60 DEGREES. GIVE IT THE RULE ~F=F+F--F+F~.
 A BUSH: KEEP ~F~ BUT TRY 25 DEGREES AND THE RULE ~F=F[+F]F[-F]F~.
 A TREE: START WITH ~X~ AND USE TWO RULES, ~X=F[+X][-X]FX~ AND ~F=FF~.`,
-    '#dfe9ff', [{ label: 'HIDE', fn: null }]);
+    '#dfe9ff', [{ label: '< BACK', fn: () => startLesson(LESSONS.length - 1) }, { label: 'HIDE', fn: null }]);
 }
 function startFree() {
   cancelWork();
@@ -2348,15 +2344,21 @@ function restoreSession() {
   return true;
 }
 
-function onRunComplete() {
-  if (ui.stage === 'intro') {
-    ui.stage = 'introDone';
-    showCardSoon('THE MACHINE',
-      `THE LETTERS AND SIGNS YOU SAW ON THE MIDDLE SCREEN CAME FROM
+function openMachineCard() {
+  // Re-reading this card isn't a new lesson or a replay of the first run.
+  const first = ui.stage === 'introDone';
+  const next = first ? () => startLesson(0) : () => openLessonCard(0);
+  showCard('THE MACHINE',
+    `THE LETTERS AND SIGNS YOU SAW ON THE MIDDLE SCREEN CAME FROM
 AN L-SYSTEM. THE PEN READ THEM TO DRAW THE TREE, BRANCH BY BRANCH.
 
 WHAT WOULD IT DRAW IF WE GAVE IT JUST ONE LETTER?`,
-      '#ffb648', [{ label: 'CONTINUE', fn: () => startLesson(0) }], 1.6, { onClose: () => startLesson(0) });
+    '#ffb648', [{ label: first ? 'CONTINUE' : 'NEXT >', fn: next }], { onClose: next });
+}
+function onRunComplete() {
+  if (ui.stage === 'intro') {
+    ui.stage = 'introDone';
+    ui.machineCardAt = now() + 1.6;
     return;
   }
   if (ui.stage !== 'play') return;
@@ -3021,6 +3023,7 @@ canvasEl.addEventListener('focus', () => { live.textContent = 'L-system primer. 
    Intro, boot and the main loop
    --------------------------------------------------------------------------- */
 function beginIntro() {
+  ui.machineCardAt = 0;
   loadProgram(PRESETS.tree);
   ui.stage = 'intro';
   setAppsLive(false);
@@ -3131,9 +3134,9 @@ function frameBody() {
     }
     ctx.restore();
   }
-  if (ui.pending && t >= ui.pending.at) {
-    const p = ui.pending; ui.pending = null;
-    showCard(p.title, p.body, p.color, p.buttons, p.opts);
+  if (ui.machineCardAt && t >= ui.machineCardAt) {
+    ui.machineCardAt = 0;
+    openMachineCard();
   }
   drawHUD(t);
   drawCard(t);
@@ -3156,7 +3159,7 @@ function frame() {
     return;
   }
   if (work.phase === 'wait') nextPaint = Math.min(nextPaint, work.startAt);
-  if (ui.pending) nextPaint = Math.min(nextPaint, ui.pending.at);
+  if (ui.machineCardAt) nextPaint = Math.min(nextPaint, ui.machineCardAt);
   if (frameId === null && nextPaint < Infinity) {
     timerId = setTimeout(wake, Math.max(0, Math.ceil((nextPaint - now()) * 1000)));
   }

@@ -82,7 +82,8 @@ the bright trail takes to fade. A finished drawing is scaled to fit the room.
 
 ## Lessons and cards
 
-Use BACK and NEXT to move between lessons. HIDE puts the card away without
+Use BACK and NEXT to move between lessons. BACK on A LINE reopens THE MACHINE;
+BACK on the FREE PLAY card returns to lesson 6. HIDE puts the card away without
 leaving the lesson. The room still works around an open card: pan, zoom, edit
 a rule or press EXECUTE. Drag the background upwards to bring GRAMMAR above
 the card, even when zoomed out. A completed exercise is marked DONE; you decide when
