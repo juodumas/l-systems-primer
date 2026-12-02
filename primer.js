@@ -188,6 +188,8 @@ ctx.imageSmoothingEnabled = false;
 
 const canvasEl = canvas;
 const live = document.getElementById('live');
+const copyButton = document.getElementById('copy-json');
+const copyDialog = document.getElementById('copy-dialog');
 
 // The page draws in a 640x360 world; the backing store follows the viewport so
 // text and linework are sharp at any window size. `viewScale` is device pixels
@@ -524,13 +526,13 @@ const program = {
   taper: .82
 };
 
-function cloneProgram(p) {
-  return { ...p, rules: { ...p.rules } };
+// The portable program is grammar and interpreter settings, not runtime state.
+function programData(p) {
+  const { axiom, rules, angle, iter, step, glow, taper } = p;
+  return { axiom, rules: { ...rules }, angle, iter, step, glow, taper };
 }
 function loadProgram(p) {
-  const c = cloneProgram(p);
-  Object.assign(program, c);
-  program.rev = (program.rev || 0) + 1;
+  Object.assign(program, programData(p));
   editor.field = null;
   editor.scroll = 0;
   editor.ruleScroll = 0;
@@ -2124,6 +2126,11 @@ function dismissCard() {
   if (c.onClose) c.onClose();
 }
 
+function setAppsLive(enabled) {
+  ui.appsLive = enabled;
+  copyButton.hidden = !enabled;
+}
+
 function startLesson(i, opts) {
   if (i >= LESSONS.length) { startFree(); return; }
   if (i < 0) i = 0;
@@ -2135,7 +2142,7 @@ function startLesson(i, opts) {
   clearPlant();
   ui.execBase = run.executions;
   ui.stage = 'play';
-  ui.appsLive = true;
+  setAppsLive(true);
   ui.focus = null;
   camera.box = null;
   camera.overview();
@@ -2182,7 +2189,7 @@ function startFree() {
   requestWork(.1);
   ui.lesson = LESSONS.length;
   ui.stage = 'free';
-  ui.appsLive = true;
+  setAppsLive(true);
   ui.focus = null;
   ui.live = false;
   camera.box = null;
@@ -2191,19 +2198,44 @@ function startFree() {
   saveSessionSoon();
 }
 
+/* ---- copy the current grammar, without the reader's session -------------- */
+let copyFeedbackTimer = 0;
+copyButton.addEventListener('click', async () => {
+  clearTimeout(copyFeedbackTimer);
+  copyButton.textContent = 'COPY JSON';
+  const json = JSON.stringify(programData(program), null, 2);
+  try {
+    await navigator.clipboard.writeText(json);
+  } catch {
+    // No Clipboard API (e.g. plain HTTP), denied permission, or a file: URL.
+    // Leave the exact snapshot selectable with the device's own Copy command.
+    const field = document.getElementById('copy-text');
+    field.value = json;
+    if (!copyDialog.open) copyDialog.showModal();
+    field.focus();
+    field.select();
+    return;
+  }
+  live.textContent = 'Copied grammar and parameters as JSON.';
+  copyButton.textContent = 'COPIED';
+  copyFeedbackTimer = setTimeout(() => { copyButton.textContent = 'COPY JSON'; }, 2000);
+});
+
 /* ---- session -------------------------------------------------------------
    Reloading should not cost the reader their place. The program, lesson and
    exercise marks survive a refresh; R only clears the current drawing.
    Shift+R starts over.
    -------------------------------------------------------------------------- */
 const SESSION_KEY = 'lsys-primer-v3';
-let saveTimer = 0;
+let saveTimer = 0, forgettingSession = false;
 function saveSession() {
-  if (ui.stage === 'intro' || ui.stage === 'introDone' || ui.lesson < 0) return;
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (forgettingSession || ui.stage === 'intro' || ui.stage === 'introDone' || ui.lesson < 0) return;
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify({
       v: 3,
-      program: cloneProgram(program),
+      program: programData(program),
       lesson: ui.lesson,
       passed: ui.passed.slice(0, LESSONS.length),
       stage: ui.stage === 'free' ? 'free' : 'play',
@@ -2215,18 +2247,33 @@ function saveSessionSoon() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveSession, 250);
 }
+function flushPendingSave() {
+  if (saveTimer) saveSession();   // don't overwrite another tab's newer save if we're clean
+}
+window.addEventListener('pagehide', flushPendingSave);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushPendingSave(); });
+
+function validProgram(p) {
+  const symbols = s => typeof s === 'string' && !/[^A-Z+\-\[\]]/.test(s);
+  if (!p || !symbols(p.axiom) || !p.rules || typeof p.rules !== 'object' || Array.isArray(p.rules)) return false;
+  if (!Object.entries(p.rules).every(([k, v]) => /^[A-Z]$/.test(k) && symbols(v))) return false;
+  return Number.isInteger(p.iter) && EDIT_LAYOUT.params.every(({ key, min, max }) =>
+    Number.isFinite(p[key]) && p[key] >= min && p[key] <= max);
+}
 function restoreSession() {
   let d;
   try { d = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (e) { return false; }
-  if (!d || d.v !== 3 || !d.program) return false;
-  Object.assign(program, cloneProgram(d.program));
-  ui.passed = Array.isArray(d.passed) ? d.passed.slice(0, LESSONS.length) : [];
-  ui.lesson = Number.isInteger(d.lesson) ? d.lesson : 0;
-  ui.stage = (d.stage === 'free' || ui.lesson >= LESSONS.length) ? 'free' : 'play';
-  ui.appsLive = true;
-  ui.live = !!d.live;
+  if (!d || d.v !== 3 || !validProgram(d.program)) return false;
+  if (d.stage !== 'free' && (d.stage !== 'play' || !Number.isInteger(d.lesson) ||
+      d.lesson < 0 || d.lesson >= LESSONS.length)) return false;
+  Object.assign(program, programData(d.program)); // ignore rev and any unknown saved keys
+  ui.passed = Array.isArray(d.passed) ? d.passed.slice(0, LESSONS.length).map(x => x === true) : [];
+  ui.stage = d.stage;
+  ui.lesson = d.stage === 'free' ? LESSONS.length : d.lesson;
+  setAppsLive(true);
+  ui.live = d.live === true;
   ui.execBase = run.executions;
-  program.rev = (program.rev || 0) + 1;
+  program.rev++;
   camera.overview();
   requestWork(.1);
   if (ui.live) beginLive();
@@ -2841,6 +2888,12 @@ canvasEl.addEventListener('wheel', ev => {
 canvasEl.addEventListener('contextmenu', ev => ev.preventDefault());
 
 window.addEventListener('keydown', ev => {
+  // Native controls own their keys, and browser shortcuts (notably reload)
+  // must not type letters in the editor or trigger the room's Shift+R reset.
+  // Some keyboard layouts need AltGr (or Option) to type the pen symbols.
+  const altSymbol = ev.altKey && ui.focus === 'p1' && editor.field && /^[+\-\[\]]$/.test(ev.key);
+  if (copyDialog.open || ev.target === copyButton || ev.metaKey ||
+      ((ev.ctrlKey || ev.altKey) && !altSymbol)) return;
   wake();
   if ((ev.key === 'm' || ev.key === 'M') && !(ui.focus === 'p1' && editor.field)) { toggleMute(); return; }
   if (ui.card) {
@@ -2872,6 +2925,7 @@ window.addEventListener('keydown', ev => {
   if (ev.key === 'Enter') { if (!run.active) execute(); return; }
   if (ev.key === 'r' || ev.key === 'R') {
     if (ev.shiftKey) {
+      forgettingSession = true; // a pending save must not undo the reset during pagehide
       try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
       location.reload();
       return;
@@ -2910,7 +2964,7 @@ canvasEl.addEventListener('focus', () => { live.textContent = 'L-system primer. 
 function beginIntro() {
   loadProgram(PRESETS.tree);
   ui.stage = 'intro';
-  ui.appsLive = false;
+  setAppsLive(false);
   ui.focus = 'p3';
   camera.box = null;
   camera.overview();

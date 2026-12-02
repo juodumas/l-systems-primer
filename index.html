@@ -13,6 +13,15 @@
   <canvas id="game" width="640" height="360" tabindex="0"
     aria-label="A dark room with three CRT screens. The left screen holds the grammar and the execute button."
     aria-describedby="description"></canvas>
+  <button type="button" id="copy-json" title="Copy grammar and parameters as JSON" hidden>COPY JSON</button>
+  <dialog id="copy-dialog" aria-labelledby="copy-title" aria-describedby="copy-help">
+    <form method="dialog">
+      <h2 id="copy-title">Copy grammar JSON</h2>
+      <p id="copy-help">The clipboard is unavailable. Copy the selected text with your device’s Copy command.</p>
+      <textarea id="copy-text" aria-label="Grammar and parameters as JSON" readonly spellcheck="false" rows="9"></textarea>
+      <button type="submit">Done</button>
+    </form>
+  </dialog>
   <p id="description" class="sr-only">An L-system primer in a dark room. Edit and run a grammar on the left screen, watch the pen draw above the middle screen, and inspect each rewrite on the right.</p>
   <p id="live" class="sr-only" aria-live="polite"></p>
 </div>

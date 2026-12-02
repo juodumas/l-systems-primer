@@ -10,8 +10,8 @@ https://juodumas.github.io/l-systems-primer/.
 
 | file            | what it is |
 | --------------- | ---------- |
-| `index.html`    | The primer. Markup and accessibility text only. |
-| `primer.css`    | Letterboxing and the 16:9 canvas. |
+| `index.html`    | The primer. Canvas, clipboard controls and accessibility text. |
+| `primer.css`    | Letterboxing and clipboard control styling. |
 | `primer.js`     | Everything else: room, CRTs, language, lessons. |
 
 The page draws in a 640x360 world. The canvas backing store follows the
@@ -92,8 +92,15 @@ LIVE preview.
 
 ## Session and keys
 
-The program, current lesson and exercise marks are saved in
-`localStorage`, so a refresh does not cost your place.
+The primer saves your current lesson, completed exercises, grammar, parameters
+and LIVE setting in this browser's `localStorage`. It also saves the last edit
+when you leave the page. Clearing site data removes that progress. If storage
+is blocked the primer still runs, but cannot keep your place.
+
+After the intro, **COPY JSON** in the top strip copies the axiom, rules, angle,
+iteration count, step, glow and taper. It exports the program, not your lesson
+history. If the browser denies clipboard access, a box opens with the JSON
+selected for you to copy.
 
 | key | action |
 | --- | ------ |
