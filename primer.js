@@ -531,6 +531,7 @@ function loadProgram(p) {
   Object.assign(program, c);
   editor.field = null;
   editor.scroll = 0;
+  editor.ruleScroll = 0;
   trace.gen = 0;
   trace.scroll = 0;
   trace.pin = -1;
@@ -1265,7 +1266,9 @@ function drawDust(t, skipMonitors) {
    9. APPS — what each monitor's screen shows.
    --------------------------------------------------------------------------- */
 const screenPower = { p1: 0, p3: 0, p4: 0 };
-const editor = { field: null, caret: 0, scroll: 0, hover: null };
+const editor = { field: null, caret: 0, scroll: 0, ruleScroll: 0, flash: null, hover: null };
+// The alphabet is the real rule limit; the editor shows five rows at a time.
+const RULE_LIMIT = 26;
 
 // One row per parameter: a label, then [ -  value  + ]. Button x positions are
 // derived from valueX/valW so a wider value can never collide with them.
@@ -1315,6 +1318,37 @@ function paramButtons(prm) {
 }
 
 function ruleList() { return Object.keys(program.rules); }
+function maxRuleScroll() {
+  const n = ruleList().length;
+  const slots = n < RULE_LIMIT ? n + 1 : n;
+  return Math.max(0, slots - EDIT_LAYOUT.rulesMax);
+}
+function focusedRuleIndex() {
+  const keys = ruleList();
+  if (editor.field === 'new') return keys.length;
+  if (editor.field && editor.field.startsWith('rule:')) return keys.indexOf(editor.field.slice(5));
+  return -1;
+}
+function ensureRuleVisible() {
+  const i = focusedRuleIndex();
+  if (i >= 0) {
+    if (i < editor.ruleScroll) editor.ruleScroll = i;
+    else if (i >= editor.ruleScroll + EDIT_LAYOUT.rulesMax) editor.ruleScroll = i - EDIT_LAYOUT.rulesMax + 1;
+  }
+  editor.ruleScroll = clamp(editor.ruleScroll, 0, maxRuleScroll());
+}
+function drawLhs(g, k, x, y, focus, p) {
+  const fl = editor.flash && editor.flash.field === (focus ? 'lhs:' + k : '') && now() < editor.flash.until;
+  if (fl) {
+    g.fillStyle = Math.floor(now() * 14) % 2 ? p.bright : p.main;
+    g.fillRect(x - 1, y - 1, 7, 9);
+    text(g, k, x, y, p.glass, 1);
+  } else {
+    text(g, k, x, y, focus ? p.bright : p.dim, 1);
+  }
+  text(g, '=', x + 6, y, focus ? p.bright : p.dim, 1);
+  if (focus && !fl) drawCaret(g, x, y, p);
+}
 
 function drawArrowScreen(m, dir, t) {
   const g = beginScreen(m), p = m.phos, w = m.screen.w, h = m.screen.h;
@@ -1373,22 +1407,34 @@ function drawP1(t) {
   drawFieldText(g, program.axiom, EDIT_LAYOUT.axiom.valueX, 13, EDIT_LAYOUT.axiom.cols, axFocus, p);
   g.fillStyle = p.dim; g.fillRect(4, 22, 168, 1);
 
-  // rules
+  // rules: five visible rows, up to the whole alphabet
   const keys = ruleList();
-  for (let i = 0; i < EDIT_LAYOUT.rulesMax; i++) {
-    const y = EDIT_LAYOUT.ruleY(i);
+  ensureRuleVisible();
+  for (let r = 0; r < EDIT_LAYOUT.rulesMax; r++) {
+    const i = editor.ruleScroll + r;
+    const y = EDIT_LAYOUT.ruleY(r);
     const k = keys[i];
     if (k) {
+      const lhsFocus = editor.field === 'lhs:' + k;
       const focus = editor.field === 'rule:' + k;
-      text(g, k + '=', 4, y, focus ? p.bright : p.dim, 1);
+      drawLhs(g, k, 4, y, lhsFocus, p);
       drawFieldText(g, program.rules[k], EDIT_LAYOUT.ruleValueX, y, EDIT_LAYOUT.ruleCols, focus, p);
-    } else if (i === keys.length) {
+    } else if (i === keys.length && keys.length < RULE_LIMIT) {
       // the empty slot
       const focus = editor.field === 'new';
       text(g, '?=', 4, y, focus ? p.bright : p.dim, 1);
       if (focus) drawCaret(g, 4, y, p);
       text(g, focus ? 'TYPE A-Z' : 'NEW', 24, y, p.dim, 1);
     }
+  }
+  const maxRs = maxRuleScroll();
+  if (maxRs > 0) {
+    const trackY = EDIT_LAYOUT.ruleY(0), trackH = (EDIT_LAYOUT.rulesMax - 1) * 8;
+    const span = EDIT_LAYOUT.rulesMax / (maxRs + EDIT_LAYOUT.rulesMax);
+    const thumbH = Math.max(6, Math.round(trackH * span));
+    const thumbY = trackY + Math.round((trackH - thumbH) * (editor.ruleScroll / maxRs));
+    g.fillStyle = p.dim; g.fillRect(174, trackY, 1, trackH);
+    g.fillStyle = p.main; g.fillRect(173, thumbY, 3, thumbH);
   }
 
   // key legend in the dead space, only when no rules yet fill it
@@ -2203,11 +2249,12 @@ function hitP1(local) {
   if (lodActive()) return null;
   if (local.y >= 12 && local.y < 21) return 'axiom';
   const keys = ruleList();
-  for (let i = 0; i < EDIT_LAYOUT.rulesMax; i++) {
-    const y = EDIT_LAYOUT.ruleY(i);
+  for (let r = 0; r < EDIT_LAYOUT.rulesMax; r++) {
+    const i = editor.ruleScroll + r;
+    const y = EDIT_LAYOUT.ruleY(r);
     if (local.y >= y - 1 && local.y < y + 7) {
-      if (i < keys.length) return 'rule:' + keys[i];
-      if (i === keys.length) return 'new';
+      if (i < keys.length) return local.x < 19 ? 'lhs:' + keys[i] : 'rule:' + keys[i];
+      if (i === keys.length && keys.length < RULE_LIMIT) return 'new';
     }
   }
   for (const prm of EDIT_LAYOUT.params) {
@@ -2341,8 +2388,19 @@ function handleP1(local) {
     sClick(); return;
   }
   if (hit === 'new') {
+    if (ruleList().length >= RULE_LIMIT) return;
     editor.field = 'new';
     editor.scroll = 0;
+    sClick(); return;
+  }
+  if (hit.startsWith('lhs:')) {
+    const k = hit.slice(4);
+    if (program.rules[k] === undefined) return;
+    editor.field = 'lhs:' + k;
+    editor.caret = 0;
+    editor.scroll = 0;
+    editor.flash = null;
+    ensureRuleVisible();
     sClick(); return;
   }
   if (hit.startsWith('rule:')) {
@@ -2389,7 +2447,7 @@ function editorKey(ev) {
         e.caret = program.rules[k].length;
         e.scroll = 0;
         syncEditorScroll(program.rules[k], EDIT_LAYOUT.ruleCols);
-      } else if (ruleList().length < EDIT_LAYOUT.rulesMax) {
+      } else if (ruleList().length < RULE_LIMIT) {
         program.rules[k] = '';
         e.field = 'rule:' + k;
         e.caret = 0;
@@ -2399,6 +2457,25 @@ function editorKey(ev) {
       return true;
     }
     if (ev.key === 'Backspace') { e.field = null; return true; }
+    return true;
+  }
+
+  if (e.field.startsWith('lhs:')) {
+    const key = e.field.slice(4);
+    if (ev.key === 'Backspace' || ev.key === 'Delete') return true;
+    if (ev.key === 'ArrowRight') { e.field = 'rule:' + key; e.caret = 0; return true; }
+    if (ev.key === 'ArrowLeft') return true;
+    if (ev.key.length === 1 && /^[A-Za-z]$/.test(ev.key)) {
+      const nk = ev.key.toUpperCase();
+      if (nk === key) return true;
+      if (program.rules[nk] !== undefined) {
+        e.flash = { field: 'lhs:' + key, until: now() + .5 };
+        return true;
+      }
+      renameRule(key, nk);
+      e.field = 'lhs:' + nk;
+      return true;
+    }
     return true;
   }
 
@@ -2424,11 +2501,14 @@ function editorKey(ev) {
     if (e.caret < value.length) setValue(isAxiom, key, value.slice(0, e.caret) + value.slice(e.caret + 1));
     return true;
   }
-  if (ev.key === 'ArrowLeft') { e.caret = Math.max(0, e.caret - 1); return true; }
+  if (ev.key === 'ArrowLeft') {
+    if (!isAxiom && e.caret === 0) { e.field = 'lhs:' + key; e.caret = 0; return true; }
+    e.caret = Math.max(0, e.caret - 1); return true;
+  }
   if (ev.key === 'ArrowRight') { e.caret = Math.min(value.length, e.caret + 1); return true; }
   if (ev.key === 'Home') { e.caret = 0; return true; }
   if (ev.key === 'End') { e.caret = value.length; return true; }
-  if (ev.key.length === 1 && ALLOWED.test(ev.key) && value.length < 40) {
+  if (ev.key.length === 1 && ALLOWED.test(ev.key)) {
     const ch = ev.key.toUpperCase();
     setValue(isAxiom, key, value.slice(0, e.caret) + ch + value.slice(e.caret));
     e.caret++;
@@ -2442,13 +2522,25 @@ function setValue(isAxiom, key, v) {
   derivCache.key = '';
   invalidate();
 }
+function renameRule(oldKey, newKey) {
+  if (oldKey === newKey || program.rules[oldKey] === undefined || program.rules[newKey] !== undefined) return;
+  const entries = Object.entries(program.rules);
+  const i = entries.findIndex(([k]) => k === oldKey);
+  if (i < 0) return;
+  entries[i] = [newKey, entries[i][1]];
+  program.rules = Object.fromEntries(entries);
+  derivCache.key = '';
+  invalidate();
+}
 function cycleField(dir) {
-  const fields = ['axiom', ...ruleList().map(k => 'rule:' + k)];
+  const keys = ruleList();
+  const fields = ['axiom', ...keys.map(k => 'rule:' + k)];
+  if (keys.length < RULE_LIMIT) fields.push('new');
   const cur = fields.indexOf(editor.field);
   const next = fields[(cur + dir + fields.length) % fields.length];
   editor.field = next;
   editor.scroll = 0;
-  const v = next === 'axiom' ? program.axiom : program.rules[next.slice(5)];
+  const v = next === 'axiom' ? program.axiom : next === 'new' ? '' : program.rules[next.slice(5)];
   editor.caret = dir > 0 ? 0 : v.length;
   syncEditorScroll(v, fieldCols(next));
 }
@@ -2496,6 +2588,13 @@ canvasEl.addEventListener('wheel', ev => {
   const p = toCanvas(ev);
   if (!ui.card) {
     const world = camera.toWorld(p.x, p.y);
+    if (screenHit(MONITORS.p1, world) && !lodActive() && ui.appsLive && maxRuleScroll() > 0) {
+      const lm = screenLocal(MONITORS.p1, world);
+      if (lm.y >= EDIT_LAYOUT.ruleY(0) - 1 && lm.y < EDIT_LAYOUT.ruleY(EDIT_LAYOUT.rulesMax - 1) + 7) {
+        editor.ruleScroll = clamp(editor.ruleScroll + (ev.deltaY < 0 ? -1 : 1), 0, maxRuleScroll());
+        return;
+      }
+    }
     if (screenHit(MONITORS.p3, world) && !lodActive() && run.done && run.str) {
       run.scroll = clamp(run.scroll + (ev.deltaY < 0 ? -2 : 2), 0, p3MaxScroll());
       return;
@@ -2690,7 +2789,7 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram,
+window.__P = { camera, run, program, ui, trace, MONITORS, p3Origin, screenPower, startLesson, startFree, execute, showCard, dismissCard, editor, PRESETS, loadProgram, cycleField,
   clickWorld(wx, wy) {
     const c = document.getElementById('game');
     const r = c.getBoundingClientRect();
